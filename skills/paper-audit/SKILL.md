@@ -1,0 +1,44 @@
+---
+name: paper-audit
+description: >-
+  Reconcile paper claims, tables, hyperparameters, and code defaults against
+  tracked repository JSONs and verify edits on disk. Use when auditing paper
+  numbers against experimental artifacts or proving unsupported claims were
+  removed. Not for running new GPU experiments or simulating peer reviews.
+when_to_use: >-
+  Use when verifying paper numbers against experiment JSONs, checking
+  code-vs-prose consistency, or verifying post-edit fixes on disk.
+compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
+metadata:
+  author: GAS_project
+  version: "1.0.0"
+---
+
+# Paper Claim-to-Artifact Audit
+
+Ensure every quantitative claim, hyperparameter, and algorithmic detail in the manuscript traces directly to an inspected repository artifact, and verify every revision on disk.
+
+## Activation Boundary
+
+- Use `paper-audit` to extract ground-truth facts from JSON results, reconcile `.tex` or `.md` numbers against those facts, check code-vs-prose fidelity, and prove post-edit fixes landed.
+- Hand off missing statistical calculations or training reruns to `paper-exp`, citation fetching to `paper-lit`, and adversarial peer review to `paper-review`.
+
+## Workflow
+
+1. **Build the ground-truth fact manifest.** Run `[audit_claims.py](./scripts/audit_claims.py) extract-facts` over all relevant evaluation, Optuna, and error-analysis JSON files to produce `outputs/<slug>-facts.json`.
+2. **Reconcile manuscript claims against facts.** Run `audit_claims.py check-tex` on `.tex` or `.md` files to flag placeholder markers (`[CITATION NEEDED]`, `TODO`, `TBD`, `PLACEHOLDER`, `??`) and identify percentage values that do not match any tracked artifact within tolerance.
+3. **Inspect code-vs-prose fidelity manually.** Compare claimed hyperparameters, window sizes, split disjointness logic, preprocessing flags, and model defaults against actual training/export scripts. Record mismatches, omissions, and reproduction risks in `outputs/<slug>-audit.md` using [audit-report-template.md](./references/audit-report-template.md).
+4. **Verify edits on disk.** After fixing mismatches or downgrading unsupported claims, run `audit_claims.py verify-edits` with `--absent` and `--present` assertions before marking any finding `verified`.
+
+## Script Usage (`audit_claims.py`)
+
+Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
+- Extract facts from JSON files or directories: `audit_claims.py extract-facts eval_urfd.json optuna.json --out outputs/paper2-facts.json`
+- Check `.tex` numbers and placeholders: `audit_claims.py check-tex papers/paper2/main.tex --facts outputs/paper2-facts.json`
+- Verify removed/added strings on disk: `audit_claims.py verify-edits papers/paper2/main.tex --absent "[CITATION NEEDED]" --present "98.57"`
+
+## Definition of Done
+
+- `outputs/<slug>-facts.json` exists and captures all ground-truth experiment artifacts.
+- `audit_claims.py check-tex` reports zero unresolved placeholders or unexplained numeric mismatches (or unmatched external baseline values are explicitly cited).
+- `outputs/<slug>-audit.md` documents claim-to-artifact mapping, code-vs-prose findings, and post-edit verification status.
