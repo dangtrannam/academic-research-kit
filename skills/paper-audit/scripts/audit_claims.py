@@ -115,16 +115,65 @@ def _extract_error_analysis_facts(data, source, facts):
                 _add_fact(facts, source, "error_analysis", f"error.category.{cat}.pct", pct, pct=pct)
 
 
-def _extract_generic_facts(data, source, facts):
-    if not isinstance(data, dict):
+PROPORTION_KEYS = {
+    "accuracy",
+    "precision",
+    "recall",
+    "sensitivity",
+    "specificity",
+    "f1",
+    "f1_score",
+    "auroc",
+    "auc",
+    "bal_acc",
+    "val_bal_acc",
+    "balanced_accuracy",
+    "proportion",
+    "rate",
+}
+PERCENT_KEYS = {"pct", "lower_pct", "upper_pct", "percent", "percentage"}
+STAT_SUMMARY_KEYS = {"mean", "std", "sem", "ci95_lower", "ci95_upper", "ci95_margin"}
+
+
+def _walk_generic(obj, source, facts, prefix="", depth=0, max_depth=8):
+    if not isinstance(obj, dict):
         return
-    for k, v in data.items():
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            _add_fact(facts, source, "generic", str(k), v)
-        elif isinstance(v, dict):
-            for sk, sv in v.items():
-                if isinstance(sv, (int, float)) and not isinstance(sv, bool):
-                    _add_fact(facts, source, "generic", f"{k}.{sk}", sv)
+    parent_has_proportion = any(seg.lower() in PROPORTION_KEYS for seg in prefix.split(".") if seg)
+    parent_mean = obj.get("mean")
+    parent_upper = obj.get("ci95_upper", 1.0)
+    parent_is_unit_stat = (
+        isinstance(parent_mean, (int, float))
+        and not isinstance(parent_mean, bool)
+        and 0.0 < float(parent_mean) <= 1.0
+        and isinstance(parent_upper, (int, float))
+        and not isinstance(parent_upper, bool)
+        and float(parent_upper) <= 1.05
+    )
+
+    for k, v in obj.items():
+        if v is None or isinstance(v, bool):
+            continue
+        key_path = f"{prefix}.{k}" if prefix else str(k)
+        leaf_lower = str(k).lower()
+        if isinstance(v, (int, float)):
+            fv = float(v)
+            pct = None
+            if leaf_lower in PERCENT_KEYS or leaf_lower.endswith("_pct"):
+                pct = fv
+            elif leaf_lower in PROPORTION_KEYS and 0.0 <= fv <= 1.0:
+                pct = fv * 100.0
+            elif leaf_lower in STAT_SUMMARY_KEYS and parent_has_proportion:
+                if parent_is_unit_stat:
+                    pct = fv * 100.0
+                elif 0.0 <= fv <= 115.0:
+                    pct = fv
+            _add_fact(facts, source, "generic", key_path, v, pct=pct)
+        elif isinstance(v, dict) and depth < max_depth:
+            _walk_generic(v, source, facts, prefix=key_path, depth=depth + 1, max_depth=max_depth)
+
+
+def _extract_generic_facts(data, source, facts):
+    _walk_generic(data, source, facts, prefix="", depth=0, max_depth=8)
 
 
 def extract_facts_from_files(paths):
@@ -164,7 +213,7 @@ def extract_facts_from_files(paths):
     return {"generated_from": [str(f) for f in unique_files], "facts": facts}
 
 
-def check_tex_against_facts(tex_text, facts_payload, tolerance=0.15, source_name="draft.tex"):
+def check_tex_against_facts(tex_text, facts_payload, tolerance=0.05, source_name="draft.tex"):
     """Scan .tex/.md text for placeholders and match percentage claims against facts."""
     facts = facts_payload.get("facts") or []
     pct_facts = [f for f in facts if isinstance(f.get("pct"), (int, float))]
@@ -315,8 +364,9 @@ def cmd_check_tex(args):
             print(f"ERROR line {err['line']}: unresolved marker '{err['marker']}' | {err['snippet']}")
         for m in report["matched"]:
             top = m["matches"][0]
+            label = "MATCH~" if top["diff"] > 0.01 else "MATCH"
             print(
-                f"MATCH line {m['line']}: {m['raw']} ~= {top['key']} "
+                f"{label} line {m['line']}: {m['raw']} ~= {top['key']} "
                 f"({top['fact_pct']:.2f}%, diff={top['diff']:.2f})"
             )
         for u in report["unmatched"]:
@@ -367,7 +417,7 @@ def build_parser():
     p_ct = sub.add_parser("check-tex", help="Check .tex/.md percentages and placeholders against facts")
     p_ct.add_argument("tex_file", help="Path to .tex or .md file")
     p_ct.add_argument("--facts", required=True, help="Facts JSON from extract-facts")
-    p_ct.add_argument("--tolerance", type=float, default=0.15, help="Allowed percentage-point delta")
+    p_ct.add_argument("--tolerance", type=float, default=0.05, help="Allowed percentage-point delta")
     p_ct.add_argument("--strict", action="store_true", help="Exit non-zero if any percentage is unmatched")
     p_ct.add_argument("--json", action="store_true")
 

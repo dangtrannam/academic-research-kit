@@ -110,6 +110,92 @@ class TestAuditLatex(unittest.TestCase):
             self.assertTrue(any("bibtex: Warning--empty year in Smith2024" in m for m in msgs))
             self.assertTrue(any("Citation `MissingKey'" in m for m in msgs))
 
+    def test_latex_syntax_catches_unescaped_percent_after_digit_and_ot1_angle_brackets(self):
+        tex = "\n".join(
+            [
+                r"\begin{document}",
+                r"Score dropped (81.06%) and commented out prose.",
+                r"Properly escaped 81.06\% stays valid.",
+                r"% 50% comment line stays valid",
+                r"Dataset duration (>66 h) in text mode.",
+                r"Math mode ($>$66 h) stays valid.",
+                r"\begin{tabularx}{\columnwidth}{>{\raggedright\arraybackslash}X r}",
+                r"a & b \\",
+                r"\end{tabularx}",
+                r"\end{document}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "enc.tex"
+            p.write_text(tex, encoding="utf-8")
+            report = audit_latex.run_audit("latex-syntax", [str(p)], venue="ieee")
+            pct_flags = [f for f in report["flags"] if "unescaped '%'" in f["message"]]
+            ang_flags = [f for f in report["flags"] if "OT1 encoding" in f["message"]]
+            self.assertEqual(len(pct_flags), 1)
+            self.assertEqual(pct_flags[0]["line"], 2)
+            self.assertEqual(pct_flags[0]["severity"], "error")
+            self.assertEqual(len(ang_flags), 1)
+            self.assertEqual(ang_flags[0]["line"], 5)
+
+            p_t1 = Path(tmp) / "enc_t1.tex"
+            p_t1.write_text("\\usepackage[T1]{fontenc}\n" + tex, encoding="utf-8")
+            report_t1 = audit_latex.run_audit("latex-syntax", [str(p_t1)], venue="ieee")
+            self.assertFalse(any("OT1 encoding" in f["message"] for f in report_t1["flags"]))
+
+    def test_ieee_skips_bstctl_entry(self):
+        tex = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\begin{document}",
+                r"\bstctlcite{IEEEexample:BSTcontrol}",
+                r"See \cite{Ref1}.",
+                r"\bibliographystyle{IEEEtran}",
+                r"\bibliography{refs}",
+                r"\end{document}",
+            ]
+        )
+        bib = "\n".join(
+            [
+                "@IEEEtranBSTCTL{IEEEexample:BSTcontrol,",
+                "  CTLdash_repeated_names = {no}",
+                "}",
+                "@article{Ref1,",
+                "  author={A. One},",
+                "  title={Title},",
+                "  year={2025}",
+                "}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "refs.bib").write_text(bib, encoding="utf-8")
+            tex_p = root / "paper.tex"
+            tex_p.write_text(tex, encoding="utf-8")
+            report = audit_latex.run_audit("citations", [str(tex_p)], venue="ieee")
+            self.assertEqual(report["flags"], [])
+
+    def test_logs_flags_severe_overfull_and_page_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tex_p = root / "paper.tex"
+            tex_p.write_text(r"\section{A}", encoding="utf-8")
+            log_text = "\n".join(
+                [
+                    "Overfull \\hbox (3.86pt too wide) in paragraph at lines 10--12",
+                    "Overfull \\hbox (116.13pt too wide) in paragraph at lines 88--105",
+                    "Output written on main.pdf (9 pages, 443437 bytes).",
+                ]
+            )
+            (root / "paper.log").write_text(log_text, encoding="utf-8")
+            report = audit_latex.run_audit("logs", [str(tex_p)], venue="ieee", max_pages=8)
+            msgs = [f["message"] for f in report["flags"]]
+            self.assertTrue(any("116.13pt" in m for m in msgs))
+            self.assertFalse(any("3.86pt" in m for m in msgs))
+            self.assertTrue(any("9 pages" in m and "8" in m for m in msgs))
+
+            report_ok = audit_latex.run_audit("logs", [str(tex_p)], venue="ieee", max_pages=9)
+            self.assertFalse(any("pages" in f["message"] for f in report_ok["flags"]))
+
 
 if __name__ == "__main__":
     unittest.main()

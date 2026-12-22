@@ -9,7 +9,7 @@ Use these templates inside `paper-exp` to bridge raw experiments and paper draft
 | Learned detector beats rule baseline at equal budget | V1-rule vs V2-STGCN head-to-head | "Why replace rules?" | `evaluation_urfd_*.json` | `verified` |
 | Gains are not frame leakage | Random split vs subject-independent split | "98%+ smells like leakage" | `outputs/leakage_ablation.json` | `pending` |
 
-## 2. `experiment_log.md` Bridge Template
+## 2. `outputs/.drafts/<slug>-experiment-log.md` Bridge Template
 
 ```markdown
 # Experiment Log: <Paper Title / Slug>
@@ -18,14 +18,15 @@ Use these templates inside `paper-exp` to bridge raw experiments and paper draft
 <The What / Why / So What in one sentence>
 
 ## Hardware & Environment
-- **Host / GPU:** e.g., NVIDIA RTX 4070 Ti Super (16 GB VRAM), CPU Intel i7
-- **Runtime:** e.g., `uv` Python 3.12 / Docker image digest / ONNX Runtime CPU
+- **CPU / GPU SKU & VRAM:** e.g., Intel Core i7, NVIDIA RTX 4070 Ti SUPER (16 GB VRAM)
+- **RAM & OS:** e.g., 32 GiB RAM, Windows 11 Pro / Ubuntu 24.04
+- **Runtime & Precision:** e.g., `uv` Python 3.12, Docker image digest, ONNX Runtime CPU FP32, thread configuration (`intra/inter_op_num_threads`)
 
 ## Experiments Run
 
 ### Experiment 1: <Name>
 - **Claim tested:** <Which claim from table above>
-- **Setup:** <Datasets, split rule, window size, seeds, hyperparameters>
+- **Setup:** <Datasets, per-dataset split granularity, window size, seeds, hyperparameters>
 - **Key result:** <Exact numbers + 95% CI from `compute_stats.py`>
 - **Raw artifact(s):** `<path/to/result.json>`
 - **Figures:** `<path/to/fig.pdf>`
@@ -43,6 +44,8 @@ Use these templates inside `paper-exp` to bridge raw experiments and paper draft
 ## 3. Local GPU / Docker Pre-Flight Checklist
 
 - [ ] Confirm execution environment (`local uv`, `Docker`, or `plan-only`) before running code.
-- [ ] Verify train/val/test split script enforces subject/series disjointness (no adjacent frames across splits).
+- [ ] Verify and document train/val/test split disjointness granularity per dataset (subject vs. room vs. camera vs. sequence — never a blanket label).
+- [ ] Isolate ablation factors (or enumerate every changed hyperparameter/augmentation explicitly for composite arms).
+- [ ] For thresholded operational metrics (e.g., FP/h), log sensitivity-matched operating points alongside fixed thresholds and reconcile isolated vs. end-to-end latency.
 - [ ] Pin deterministic seed(s) and write outputs to a fresh path without overwriting existing checkpoints.
-- [ ] Save full confusion matrices and per-sample error files so McNemar and Wilson CIs remain reproducible.
+- [ ] Save full confusion matrices and per-sample predictions on every test/OOF/LODO split so McNemar and Wilson CIs remain reproducible.

@@ -11,7 +11,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: GAS_project
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Paper Review & Adversarial Firewall
@@ -31,14 +31,14 @@ Combine deterministic venue-aware LaTeX diagnostics (`audit_latex.py`) with a gr
    ```
    Triage every flag in context; discard genuine false positives and note why.
 2. **Write grounded evidence notes before critiquing.** Save `outputs/.drafts/<slug>-review-evidence.md` recording quoted/paraphrased claims, exact reported metrics, baseline comparisons, split/leakage details, and every local file or URL inspected.
-3. **Run the Adversarial Reviewer Firewall.** Follow [reviewer-firewall-rubric.md](./references/reviewer-firewall-rubric.md) to simulate three independent negative-biased reviewers (Methodologist, Domain Critic, Systems Reviewer) plus an Area Chair meta-review.
+3. **Run the Adversarial Reviewer Firewall.** Follow [reviewer-firewall-rubric.md](./references/reviewer-firewall-rubric.md) to simulate three independent negative-biased reviewers (Methodologist, Domain Critic, Systems Reviewer) plus an Area Chair meta-review. When an independent review subagent is available, delegate this step to avoid author confirmation bias.
 4. **Separate blocked verification from paper flaws.** If a source PDF, raw log, or linked script cannot be inspected, mark that check `Verification: BLOCKED` rather than guessing or conflating missing verification with a scientific defect.
 5. **Deliver and verify the final review artifact.** Write `outputs/<slug>-review.md` with Summary, Strengths, Critical/Major/Minor Issues, Reproducibility & Verification, Inline Annotations, Concrete Revision Plan, Recommendation, and Sources, then confirm the file exists on disk.
 
 ## Script Usage (`audit_latex.py`)
 
 Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Full IEEEtran audit: `audit_latex.py all papers/paper2/main.tex --venue ieee`
+- Full IEEEtran audit (with page-limit and overfull box checks): `audit_latex.py all papers/paper2/main.tex --venue ieee --max-pages 8 --max-overfull-pt 10`
 - ML conference (`natbib`): `audit_latex.py all papers/ml/main.tex --venue ml-conf`
 - Single check (e.g. `captions`, `equations`, `headings`, `latex-syntax`, `citations`, `logs`): `audit_latex.py citations papers/paper2/main.tex --venue ieee --json`
 

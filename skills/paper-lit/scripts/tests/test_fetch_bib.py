@@ -57,7 +57,7 @@ class TestFetchBib(unittest.TestCase):
 
     def test_crossref_to_bibtex(self):
         msg = {
-            "DOI": "10.1109/ACCESS.2021.3095676",
+            "DOI": "10.1109/ACCESS.2021.3058219",
             "type": "journal-article",
             "title": ["Vision-Based Fall Detection Using ST-GCN"],
             "author": [{"given": "Oussama", "family": "Keskes"}, {"given": "Rita", "family": "Noumeir"}],
@@ -69,7 +69,74 @@ class TestFetchBib(unittest.TestCase):
         bib = fetch_bib.crossref_to_bibtex(msg)
         self.assertIn("@article{Keskes2021_", bib)
         self.assertIn("journal   = {IEEE Access},", bib)
-        self.assertIn("doi       = {10.1109/ACCESS.2021.3095676},", bib)
+        self.assertIn("doi       = {10.1109/ACCESS.2021.3058219},", bib)
+
+    def test_build_arxiv_search_query_tokens_phrases_and_raw(self):
+        q1 = fetch_bib.build_arxiv_search_query('fall detection "ST-GCN"')
+        self.assertEqual(q1, 'all:fall AND all:detection AND all:ST-GCN')
+        q2 = fetch_bib.build_arxiv_search_query('"fall detection" ST-GCN', category="cs.CV")
+        self.assertEqual(q2, 'all:"fall detection" AND all:ST-GCN AND cat:cs.CV')
+        q3 = fetch_bib.build_arxiv_search_query(
+            raw_query='all:"fall detection" AND (all:"ST-GCN" OR all:"cross-dataset")',
+            author="Jane Doe",
+        )
+        self.assertEqual(
+            q3,
+            '(all:"fall detection" AND (all:"ST-GCN" OR all:"cross-dataset")) AND au:"Jane Doe"',
+        )
+        with self.assertRaises(ValueError):
+            fetch_bib.build_arxiv_search_query(query="fall", raw_query="all:fall")
+        with self.assertRaises(ValueError):
+            fetch_bib.build_arxiv_search_query()
+
+    def test_parse_arxiv_atom_comment_withdrawal_and_journal_ref(self):
+        atom = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:arxiv="http://arxiv.org/schemas/atom"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <opensearch:totalResults>2</opensearch:totalResults>
+  <entry>
+    <id>http://arxiv.org/abs/2503.00001v2</id>
+    <published>2025-03-01T00:00:00Z</published>
+    <updated>2025-04-01T00:00:00Z</updated>
+    <title>Sample Comment Withdrawal</title>
+    <summary>Normal abstract text with no withdrawal notice.</summary>
+    <arxiv:comment>Withdrawn due to misleading results in Table 2.</arxiv:comment>
+    <author><name>Alice Test</name></author>
+    <category term="cs.CV"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2503.00002v1</id>
+    <published>2025-03-02T00:00:00Z</published>
+    <updated>2025-03-02T00:00:00Z</updated>
+    <title>Published Elsewhere</title>
+    <summary>Discusses misleading results in prior benchmarks.</summary>
+    <arxiv:comment>12 pages, accepted.</arxiv:comment>
+    <arxiv:journal_ref>IEEE DICTA 2021, pp. 1-8</arxiv:journal_ref>
+    <author><name>Bob Test</name></author>
+    <category term="cs.CV"/>
+  </entry>
+</feed>
+"""
+        parsed = fetch_bib.parse_arxiv_atom(atom)
+        first, second = parsed["entries"]
+        self.assertTrue(first["withdrawn"])
+        self.assertIn("misleading results", first["comment"])
+        self.assertFalse(second["withdrawn"])
+        self.assertEqual(second["journal_ref"], "IEEE DICTA 2021, pp. 1-8")
+
+    def test_extract_crossref_alerts_detects_updates_and_retracted_title(self):
+        clean = {"title": ["Normal Paper"], "update-to": []}
+        self.assertEqual(fetch_bib.extract_crossref_alerts(clean), [])
+
+        updated = {
+            "title": ["RETRACTED: Bad Study"],
+            "update-to": [{"type": "retraction", "DOI": "10.1000/ret.1"}],
+        }
+        alerts = fetch_bib.extract_crossref_alerts(updated)
+        self.assertEqual(len(alerts), 2)
+        self.assertTrue(any("retraction" in a and "10.1000/ret.1" in a for a in alerts))
+        self.assertTrue(any("title" in a.lower() for a in alerts))
 
     def test_validate_bib_text_valid_and_skip_meta(self):
         bib = """

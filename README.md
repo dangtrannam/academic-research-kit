@@ -22,16 +22,16 @@ An in-repo Antigravity plugin bundling a structured, artifact-verified research 
 ## Workflow Chain
 
 ```text
-paper-router -> paper-lit -> paper-exp -> paper-audit -> paper-draft -> paper-review
-                                 ^              ^                           |
-                                 └──────────────┴─── iterate on findings ───┘
+paper-router -> paper-lit -> paper-exp (+ extract-facts) -> paper-draft -> paper-audit -> paper-review
+                                 ^                                             ^                |
+                                 └─────────────────────────────────────────────┴── iterate ─────┘
 ```
 
 1. **`paper-router`** — Classifies the current paper stage and hands off to the owning skill with active artifacts and `<slug>`.
 2. **`paper-lit`** — Saturated literature search, programmatic BibTeX fetching/validation, competitor comparison matrix, and `.provenance.md` sidecar.
-3. **`paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed stats, and `experiment_log.md`.
-4. **`paper-audit`** — Deterministic extraction of ground-truth facts from JSON artifacts, reconciliation against `.tex` claims, and post-edit verification.
-5. **`paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
+3. **`paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed stats, and `outputs/.drafts/<slug>-experiment-log.md`.
+4. **`paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
+5. **`paper-audit`** — Deterministic extraction of ground-truth facts from JSON artifacts (feeding `paper-draft`), reconciliation against `.tex` claims, and post-edit verification.
 6. **`paper-review`** — Venue-aware mechanical LaTeX scan plus 3-reviewer + Area Chair adversarial firewall separating blocked checks from genuine weaknesses.
 
 ## Paper 2 Quick Commands

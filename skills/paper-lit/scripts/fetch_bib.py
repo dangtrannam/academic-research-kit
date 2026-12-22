@@ -6,6 +6,7 @@ Pure Python 3 standard library (Windows, macOS, Linux).
 import argparse
 import json
 import re
+import shlex
 import sys
 import time
 import urllib.error
@@ -21,6 +22,8 @@ ATOM_NS = {
 }
 USER_AGENT = "ResearchKit/1.0 (GAS_project; mailto:maintainers@example.invalid)"
 PLACEHOLDER_KEY_RE = re.compile(r"(?:PLACEHOLDER|TODO|TBD|VERIFY)", re.IGNORECASE)
+WITHDRAWN_SUMMARY_RE = re.compile(r"\b(?:withdrawn|retracted)\b", re.IGNORECASE)
+WITHDRAWN_COMMENT_RE = re.compile(r"\b(?:withdrawn|retracted|misleading\s+results?)\b", re.IGNORECASE)
 SKIP_ENTRY_TYPES = {"comment", "string", "preamble"}
 REQUIRED_FIELDS = ("title", "year")
 
@@ -70,9 +73,13 @@ def parse_arxiv_atom(xml_bytes):
         cats = [c.get("term") for c in entry.findall("a:category", ATOM_NS) if c.get("term")]
         primary_el = entry.find("arxiv:primary_category", ATOM_NS)
         primary_cat = primary_el.get("term") if primary_el is not None else (cats[0] if cats else "cs.CV")
+        comment_el = entry.find("arxiv:comment", ATOM_NS)
+        journal_el = entry.find("arxiv:journal_ref", ATOM_NS)
+        comment = re.sub(r"\s+", " ", (comment_el.text or "").strip()) if comment_el is not None else ""
+        journal_ref = re.sub(r"\s+", " ", (journal_el.text or "").strip()) if journal_el is not None else ""
         published = pub_el.text.strip()[:10] if pub_el is not None and pub_el.text else ""
         updated = upd_el.text.strip()[:10] if upd_el is not None and upd_el.text else ""
-        withdrawn = bool(re.search(r"\b(?:withdrawn|retracted)\b", summary, re.IGNORECASE))
+        withdrawn = bool(WITHDRAWN_SUMMARY_RE.search(summary) or WITHDRAWN_COMMENT_RE.search(comment))
         entries.append(
             {
                 "id": base_id,
@@ -84,6 +91,8 @@ def parse_arxiv_atom(xml_bytes):
                 "year": published[:4] if len(published) >= 4 else "",
                 "primary_category": primary_cat,
                 "categories": cats,
+                "comment": comment,
+                "journal_ref": journal_ref,
                 "summary": summary,
                 "withdrawn": withdrawn,
                 "abs_url": f"https://arxiv.org/abs/{versioned_id}",
@@ -337,25 +346,80 @@ def validate_bib_text(text):
     return {"errors": errors, "warnings": warnings, "entry_count": checked_count}
 
 
-def cmd_arxiv(args):
+def build_arxiv_search_query(query="", author="", category="", raw_query=""):
+    """Build an arXiv Atom API search_query string."""
+    query = (query or "").strip()
+    author = (author or "").strip()
+    category = (category or "").strip()
+    raw_query = (raw_query or "").strip()
+    if query and raw_query:
+        raise ValueError("Use either positional query or --raw-query, not both.")
     parts = []
-    if args.query:
-        parts.append(f"all:{urllib.parse.quote(args.query)}")
-    if args.author:
-        parts.append(f"au:{urllib.parse.quote(args.author)}")
-    if args.category:
-        parts.append(f"cat:{urllib.parse.quote(args.category)}")
+    if raw_query:
+        if author or category:
+            parts.append(f"({raw_query})")
+        else:
+            parts.append(raw_query)
+    elif query:
+        try:
+            tokens = shlex.split(query)
+        except ValueError:
+            tokens = query.split()
+        for tok in tokens:
+            tok = tok.strip()
+            if not tok:
+                continue
+            if " " in tok:
+                parts.append(f'all:"{tok}"')
+            else:
+                parts.append(f"all:{tok}")
+    if author:
+        parts.append(f'au:"{author}"' if " " in author else f"au:{author}")
+    if category:
+        parts.append(f"cat:{category}")
     if not parts:
-        print("Error: provide a query, --author, or --category", file=sys.stderr)
+        raise ValueError("Provide a query, --raw-query, --author, or --category.")
+    return " AND ".join(parts)
+
+
+def extract_crossref_alerts(message):
+    """Return concise warning strings for CrossRef update-to notices or retracted titles."""
+    alerts = []
+    for item in message.get("update-to") or []:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("type") or item.get("label") or "update").strip()
+        upd_doi = str(item.get("DOI") or "").strip()
+        if upd_doi:
+            alerts.append(f"update-to ({kind}: {upd_doi})")
+        else:
+            alerts.append(f"update-to ({kind})")
+    title_list = message.get("title") or []
+    title = re.sub(r"\s+", " ", str(title_list[0]).strip()) if title_list else ""
+    if re.match(r"^(?:retracted|withdrawn)\b", title, re.IGNORECASE):
+        alerts.append("title indicates retraction/withdrawal")
+    return alerts
+
+
+def cmd_arxiv(args):
+    try:
+        search_query = build_arxiv_search_query(
+            query=args.query,
+            author=args.author,
+            category=args.category,
+            raw_query=args.raw_query,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
     sort_map = {"relevance": "relevance", "date": "submittedDate", "updated": "lastUpdatedDate"}
     params = {
-        "search_query": "+AND+".join(parts),
+        "search_query": search_query,
         "max_results": str(args.max),
         "sortBy": sort_map[args.sort],
         "sortOrder": "descending",
     }
-    url = "https://export.arxiv.org/api/query?" + "&".join(f"{k}={v}" for k, v in params.items())
+    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode(params)
     if args.delay > 0:
         time.sleep(args.delay)
     try:
@@ -378,6 +442,10 @@ def cmd_arxiv(args):
         print(f"{idx}. [{item['versioned_id']}]{flag} {item['title']}")
         print(f"   Authors: {', '.join(item['authors'])}")
         print(f"   Published: {item['published']} | Category: {item['primary_category']}")
+        if item.get("comment"):
+            print(f"   Comment: {item['comment']}")
+        if item.get("journal_ref"):
+            print(f"   Journal-Ref: {item['journal_ref']}")
         print(f"   URL: {item['abs_url']}")
         print(f"   Abstract: {item['summary'][:260]}{'...' if len(item['summary']) > 260 else ''}\n")
     return 0
@@ -401,32 +469,96 @@ def cmd_arxiv_bib(args):
     for entry in parsed["entries"]:
         if entry["withdrawn"]:
             print(f"% WARNING: {entry['versioned_id']} appears withdrawn", file=sys.stderr)
+        if entry.get("journal_ref"):
+            print(
+                f"% NOTE: {entry['versioned_id']} has journal_ref: {entry['journal_ref']}",
+                file=sys.stderr,
+            )
         blocks.append(entry_to_bibtex(entry))
     print("\n\n".join(blocks))
     return 0
 
 
-def cmd_doi(args):
-    doi = args.doi.strip()
+def _lookup_single_doi(doi):
+    cr_url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/')}"
+    cr_err = None
+    try:
+        raw = _http_get(cr_url)
+        payload = json.loads(raw.decode("utf-8"))
+        message = payload["message"]
+        title_list = message.get("title") or [""]
+        title = re.sub(r"\s+", " ", str(title_list[0]).strip())
+        year = ""
+        for date_key in ("published-print", "published-online", "issued", "created"):
+            parts = (message.get(date_key) or {}).get("date-parts") or []
+            if parts and parts[0]:
+                year = str(parts[0][0])
+                break
+        return {
+            "doi": doi,
+            "ok": True,
+            "source": "crossref",
+            "title": title,
+            "year": year,
+            "alerts": extract_crossref_alerts(message),
+            "bibtex": crossref_to_bibtex(message),
+        }
+    except (urllib.error.HTTPError, urllib.error.URLError, KeyError, json.JSONDecodeError) as exc:
+        cr_err = exc
+
     doi_url = f"https://doi.org/{urllib.parse.quote(doi, safe='/')}"
     try:
         raw = _http_get(doi_url, headers={"Accept": "application/x-bibtex"})
         text = raw.decode("utf-8", errors="replace").strip()
         if text.startswith("@"):
-            print(text)
-            return 0
-    except (urllib.error.HTTPError, urllib.error.URLError):
-        pass
+            return {
+                "doi": doi,
+                "ok": True,
+                "source": "doi-negotiation",
+                "title": "",
+                "year": "",
+                "alerts": [],
+                "bibtex": text,
+            }
+        raise ValueError("DOI response was not BibTeX")
+    except (urllib.error.HTTPError, urllib.error.URLError, ValueError) as exc:
+        return {
+            "doi": doi,
+            "ok": False,
+            "source": "",
+            "title": "",
+            "year": "",
+            "alerts": [],
+            "bibtex": "",
+            "error": f"CrossRef={cr_err}; content-negotiation={exc}",
+        }
 
-    cr_url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/')}"
-    try:
-        raw = _http_get(cr_url)
-        payload = json.loads(raw.decode("utf-8"))
-        print(crossref_to_bibtex(payload["message"]))
-        return 0
-    except (urllib.error.HTTPError, urllib.error.URLError, KeyError, json.JSONDecodeError) as exc:
-        print(f"DOI lookup failed for '{doi}': {exc}", file=sys.stderr)
-        return 1
+
+def cmd_doi(args):
+    dois = [d.strip() for d in args.dois if d.strip()]
+    if not dois:
+        print("Error: provide at least one DOI.", file=sys.stderr)
+        return 2
+    results = []
+    blocks = []
+    failed = False
+    for idx, doi in enumerate(dois):
+        if idx > 0 and args.delay > 0:
+            time.sleep(args.delay)
+        rec = _lookup_single_doi(doi)
+        results.append(rec)
+        if rec["ok"]:
+            for alert in rec["alerts"]:
+                print(f"% WARNING: DOI {doi} {alert}", file=sys.stderr)
+            blocks.append(rec["bibtex"])
+        else:
+            failed = True
+            print(f"DOI lookup failed for '{doi}': {rec['error']}", file=sys.stderr)
+    if args.json:
+        print(json.dumps(results, indent=2))
+    elif blocks:
+        print("\n\n".join(blocks))
+    return 1 if failed else 0
 
 
 def cmd_check_bib(args):
@@ -456,7 +588,12 @@ def build_parser():
     sub = ap.add_subparsers(dest="command", required=True)
 
     p_arxiv = sub.add_parser("arxiv", help="Search arXiv Atom API")
-    p_arxiv.add_argument("query", nargs="?", default="", help="Keywords for all: query")
+    p_arxiv.add_argument("query", nargs="?", default="", help="Keywords/phrases (AND-joined)")
+    p_arxiv.add_argument(
+        "--raw-query",
+        default="",
+        help='Explicit boolean arXiv search_query, e.g. all:"fall detection" AND all:"ST-GCN"',
+    )
     p_arxiv.add_argument("--author", help="Author filter")
     p_arxiv.add_argument("--category", help="arXiv category (e.g. cs.CV)")
     p_arxiv.add_argument("--max", type=int, default=10, help="Max results (default 10)")
@@ -468,8 +605,10 @@ def build_parser():
     p_abib.add_argument("ids", nargs="+", help="One or more arXiv IDs (e.g. 2503.06938v1)")
     p_abib.add_argument("--delay", type=float, default=0.0, help="Polite pre-request delay seconds")
 
-    p_doi = sub.add_parser("doi", help="Fetch BibTeX by DOI (with CrossRef fallback)")
-    p_doi.add_argument("doi", help="DOI string (e.g. 10.1109/ACCESS.2021.3095676)")
+    p_doi = sub.add_parser("doi", help="Fetch BibTeX by DOI (CrossRef primary with retraction checks)")
+    p_doi.add_argument("dois", nargs="+", help="One or more DOIs (e.g. 10.1109/ACCESS.2021.3058219)")
+    p_doi.add_argument("--delay", type=float, default=0.0, help="Polite delay between requests in seconds")
+    p_doi.add_argument("--json", action="store_true")
 
     p_chk = sub.add_parser("check-bib", help="Offline validator for a .bib file")
     p_chk.add_argument("bib_file", help="Path to .bib file")

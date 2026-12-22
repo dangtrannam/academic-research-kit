@@ -106,6 +106,62 @@ class TestAuditClaims(unittest.TestCase):
         self.assertFalse(bad["passed"])
         self.assertEqual(len(bad["failures"]), 2)
 
+    def test_extract_generic_facts_deep_nested_stats_and_proportions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "stats_summary.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "exp2_cv3_oof": {
+                            "arm_C": {
+                                "accuracy": {
+                                    "mean": 84.982,
+                                    "std": 1.80,
+                                    "ci95_lower": 82.75,
+                                    "ci95_upper": 87.22,
+                                },
+                                "sensitivity": {"mean": 0.8653, "std": 0.0353},
+                            }
+                        },
+                        "wilson": {
+                            "accuracy": {"pct": 95.56, "lower_pct": 93.01, "upper_pct": 97.21},
+                            "fall_rate": 0.3804,
+                        },
+                        "raw_runs": [{"accuracy": 0.99}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload = audit_claims.extract_facts_from_files([str(p)])
+            by_key = {f["key"]: f for f in payload["facts"]}
+            self.assertAlmostEqual(by_key["exp2_cv3_oof.arm_C.accuracy.mean"]["pct"], 84.982, places=3)
+            self.assertAlmostEqual(by_key["exp2_cv3_oof.arm_C.accuracy.std"]["pct"], 1.80, places=3)
+            self.assertAlmostEqual(by_key["exp2_cv3_oof.arm_C.sensitivity.mean"]["pct"], 86.53, places=2)
+            self.assertAlmostEqual(by_key["exp2_cv3_oof.arm_C.sensitivity.std"]["pct"], 3.53, places=2)
+            self.assertAlmostEqual(by_key["wilson.accuracy.lower_pct"]["pct"], 93.01, places=2)
+            self.assertNotIn("pct", by_key["wilson.fall_rate"])
+            self.assertFalse(any(k.startswith("raw_runs") for k in by_key))
+
+    def test_check_tex_default_tolerance_rejects_near_miss_collisions(self):
+        facts = {
+            "facts": [
+                {"source": "err.json", "category": "error_analysis", "key": "error.low_lighting.pct", "value": 1, "pct": 5.26},
+                {"source": "exp4.json", "category": "generic", "key": "fp_reduction_pct", "value": 38.04, "pct": 38.04},
+                {"source": "stats.json", "category": "generic", "key": "acc.mean", "value": 84.982, "pct": 84.982},
+            ]
+        }
+        tex = "\n".join(
+            [
+                r"SD was 5.16\% and old claim was 38.1\%.",
+                r"Fixed claims: 38.0\% and 84.98\%.",
+            ]
+        )
+        res = audit_claims.check_tex_against_facts(tex, facts)
+        matched_vals = sorted(m["claimed_pct"] for m in res["matched"])
+        unmatched_vals = sorted(u["claimed_pct"] for u in res["unmatched"])
+        self.assertEqual(matched_vals, [38.0, 84.98])
+        self.assertEqual(unmatched_vals, [5.16, 38.1])
+
 
 if __name__ == "__main__":
     unittest.main()

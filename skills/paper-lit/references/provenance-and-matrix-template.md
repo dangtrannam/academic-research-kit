@@ -28,7 +28,7 @@ Use these templates when recording literature coverage and head-to-head paper co
 State honestly whether the target research gap is `verified` across saturated rounds or `inferred` / `unverified` due to search blocks.
 ```
 
-## 2. Competitor Comparison Matrix (`outputs/<slug>-lit-comparison.md`)
+## 2. Competitor Comparison Matrix (`outputs/<slug>-lit-matrix.md`)
 
 ```markdown
 # Competitor Source Comparison: <Topic>

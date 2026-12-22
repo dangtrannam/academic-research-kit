@@ -19,7 +19,12 @@ CITE_RE = re.compile(r"\\(?:[a-zA-Z]*[Cc]ite[a-zA-Z]*)\*?\s*(?:\[[^\]]*\])*\s*\{
 BIBITEM_RE = re.compile(r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}")
 BIB_RESOURCE_RE = re.compile(r"\\(?:addbibresource|bibliography)\s*\{([^}]*)\}")
 BIB_ENTRY_RE = re.compile(r"^\s*@(\w+)\s*\{\s*([^,\s}]+)")
-BIB_SKIP_TYPES = {"comment", "string", "preamble", "control", "xdata"}
+BIB_SKIP_TYPES = {"comment", "string", "preamble", "control", "xdata", "ieeetranbstctl"}
+T1_FONTENC_RE = re.compile(r"\\usepackage\[[^\]]*\bT1\b[^\]]*\]\{fontenc\}")
+TABULAR_COL_SPEC_RE = re.compile(r"[<>]\{[^}]*\}")
+LOG_OVERFULL_RE = re.compile(r"Overfull \\hbox \((\d+(?:\.\d+)?)pt too wide\)(.*)")
+LOG_PAGES_RE = re.compile(r"Output written on .+?\((\d+)\s+pages?", re.IGNORECASE)
+URL_CMD_RE = re.compile(r"\\url\{[^}]*\}")
 
 MATH_ENV_RE = re.compile(
     r"\\(begin|end)\{(equation|align|gather|multline|displaymath|math|eqnarray)\*?\}"
@@ -194,12 +199,36 @@ def _mask_safe_underscore_spans(line):
     return masked
 
 
-def check_latex_syntax_file(clean_lines, path, results, all_labels, label_counts):
+def _mask_percent_safe_spans(line):
+    masked = VERB_RE.sub(lambda m: " " * len(m.group(0)), line)
+    masked = HREF_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = URL_CMD_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    return masked
+
+
+def check_latex_syntax_file(
+    clean_lines, path, results, all_labels, label_counts, raw_lines=None, has_t1_fontenc=False
+):
     math_lines = _math_lines(clean_lines)
     env_stack = []
     in_bracket_math = False
 
     for i, line in enumerate(clean_lines, 1):
+        if raw_lines is not None and i - 1 < len(raw_lines):
+            raw_line = raw_lines[i - 1].rstrip("\r\n")
+            masked_raw = _mask_percent_safe_spans(raw_line)
+            pm_pct = re.search(r"(?<!\\)%", masked_raw)
+            if pm_pct and pm_pct.start() > 0 and masked_raw[pm_pct.start() - 1].isdigit():
+                flag(
+                    results,
+                    path,
+                    i,
+                    "latex-syntax",
+                    "Possible unescaped '%' after digit silently comments out text/newline (use '\\%')",
+                    raw_line,
+                    severity="error",
+                )
+
         for pm in PLACEHOLDER_RE.finditer(line):
             flag(
                 results,
@@ -279,6 +308,18 @@ def check_latex_syntax_file(clean_lines, path, results, all_labels, label_counts
                     "Possible unescaped '_' outside math/command arguments (use '\\_')",
                     line,
                 )
+            if not has_t1_fontenc:
+                ang_masked = masked.replace(r"\<", "  ").replace(r"\>", "  ")
+                ang_masked = TABULAR_COL_SPEC_RE.sub(" ", ang_masked)
+                if "<" in ang_masked or ">" in ang_masked:
+                    flag(
+                        results,
+                        path,
+                        i,
+                        "latex-syntax",
+                        "Raw '<' or '>' outside math mode renders as inverted punctuation under default OT1 encoding (use '$<$'/'$>$' or T1 fontenc)",
+                        line,
+                    )
         if r"\]" in line:
             in_bracket_math = False
 
@@ -377,6 +418,8 @@ def check_citations(files, paths, results, venue="ieee", bib_override=None):
                         bibitems.setdefault(key, (tex, i))
 
             for cm in CITE_RE.finditer(line):
+                if re.match(r"\\bstctlcite\b", line[cm.start() :]):
+                    continue
                 for key in (k.strip() for k in cm.group(1).split(",")):
                     if not key:
                         continue
@@ -501,7 +544,9 @@ def find_logs(paths, override):
     return list(dict.fromkeys(os.path.abspath(x) for x in logs))
 
 
-def check_logs(paths, results, log_override=None, explicit=False):
+def check_logs(
+    paths, results, log_override=None, explicit=False, max_overfull_pt=10.0, max_pages=None
+):
     logs = find_logs(paths, log_override)
     if not logs:
         if explicit:
@@ -528,12 +573,37 @@ def check_logs(paths, results, log_override=None, explicit=False):
             elif LOG_CITE_RE.search(line) or LOG_UNDEF_RE.search(line) or LOG_MULTI_RE.search(line):
                 flag(results, lg, i, "logs", f"LaTeX: {line.strip()[:140]}")
             else:
+                mo = LOG_OVERFULL_RE.search(line)
+                if mo and float(mo.group(1)) >= max_overfull_pt:
+                    width = mo.group(1)
+                    tail = mo.group(2).strip()[:100]
+                    flag(
+                        results,
+                        lg,
+                        i,
+                        "logs",
+                        f"Overfull \\hbox ({width}pt too wide, threshold {max_overfull_pt:g}pt) {tail}".strip(),
+                    )
+                    continue
+                mpage = LOG_PAGES_RE.search(line)
+                if mpage and max_pages is not None and int(mpage.group(1)) > max_pages:
+                    pages = int(mpage.group(1))
+                    flag(
+                        results,
+                        lg,
+                        i,
+                        "logs",
+                        f"Compiled PDF has {pages} pages, exceeding --max-pages {max_pages}",
+                    )
+                    continue
                 mp = LOG_PKG_RE.match(line)
                 if mp:
                     flag(results, lg, i, "logs", f"{mp.group(1)} warning: {mp.group(2).strip()[:140]}")
 
 
-def run_audit(check, paths, venue="ieee", bib_override=None, log_override=None):
+def run_audit(
+    check, paths, venue="ieee", bib_override=None, log_override=None, max_overfull_pt=10.0, max_pages=None
+):
     files = gather_tex(paths)
     if not files:
         raise FileNotFoundError("No .tex files found in given paths.")
@@ -550,8 +620,9 @@ def run_audit(check, paths, venue="ieee", bib_override=None, log_override=None):
     all_labels = set()
     label_counts = {}
     for f in files:
-        clean_text, clean_lines = strip_comments_preserve_lines(read_lines(f))
-        parsed[f] = (clean_text, clean_lines)
+        raw_lines = read_lines(f)
+        clean_text, clean_lines = strip_comments_preserve_lines(raw_lines)
+        parsed[f] = (clean_text, clean_lines, raw_lines)
         for lm in LABEL_RE.finditer(clean_text):
             lbl = lm.group(1).strip()
             all_labels.add(lbl)
@@ -559,7 +630,8 @@ def run_audit(check, paths, venue="ieee", bib_override=None, log_override=None):
 
     results = []
     for f in files:
-        clean_text, clean_lines = parsed[f]
+        clean_text, clean_lines, raw_lines = parsed[f]
+        has_t1_fontenc = bool(T1_FONTENC_RE.search(clean_text))
         if "captions" in per_file:
             check_captions(clean_text, f, clean_lines, results)
         if "equations" in per_file:
@@ -567,12 +639,27 @@ def run_audit(check, paths, venue="ieee", bib_override=None, log_override=None):
         if "headings" in per_file:
             check_headings(clean_text, f, clean_lines, results)
         if "latex-syntax" in per_file:
-            check_latex_syntax_file(clean_lines, f, results, all_labels, label_counts)
+            check_latex_syntax_file(
+                clean_lines,
+                f,
+                results,
+                all_labels,
+                label_counts,
+                raw_lines=raw_lines,
+                has_t1_fontenc=has_t1_fontenc,
+            )
 
     if run_cites:
         check_citations(files, paths, results, venue=venue, bib_override=bib_override)
     if run_logs:
-        check_logs(paths, results, log_override=log_override, explicit=(check == "logs"))
+        check_logs(
+            paths,
+            results,
+            log_override=log_override,
+            explicit=(check == "logs"),
+            max_overfull_pt=max_overfull_pt,
+            max_pages=max_pages,
+        )
 
     return {"files": files, "venue": venue, "flags": results}
 
@@ -587,6 +674,18 @@ def build_parser():
     ap.add_argument("--venue", choices=["ieee", "ml-conf", "thesis"], default="ieee")
     ap.add_argument("--bib", nargs="*", help="Explicit .bib file(s)")
     ap.add_argument("--log", nargs="*", help="Explicit .blg/.log file(s)")
+    ap.add_argument(
+        "--max-overfull-pt",
+        type=float,
+        default=10.0,
+        help="Flag Overfull \\hbox warnings >= this width in pt (default 10.0)",
+    )
+    ap.add_argument(
+        "--max-pages",
+        type=int,
+        default=None,
+        help="Flag compiled PDFs exceeding this page count",
+    )
     ap.add_argument("--json", action="store_true")
     return ap
 
@@ -596,7 +695,13 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         report = run_audit(
-            args.check, args.paths, venue=args.venue, bib_override=args.bib, log_override=args.log
+            args.check,
+            args.paths,
+            venue=args.venue,
+            bib_override=args.bib,
+            log_override=args.log,
+            max_overfull_pt=args.max_overfull_pt,
+            max_pages=args.max_pages,
         )
     except FileNotFoundError as exc:
         print(str(exc), file=sys.stderr)

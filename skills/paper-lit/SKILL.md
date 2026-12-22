@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: GAS_project
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Paper Literature & Provenance
@@ -47,9 +47,10 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 ## Script Usage (`fetch_bib.py`)
 
 Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Search arXiv: `fetch_bib.py arxiv "fall detection ST-GCN" --max 10 --sort date`
+- Search arXiv (words AND-joined; quote phrases): `fetch_bib.py arxiv "\"fall detection\" ST-GCN" --max 10 --sort date`
+- Search arXiv with boolean syntax: `fetch_bib.py arxiv --raw-query 'all:"fall detection" AND (all:"ST-GCN" OR all:"cross-dataset")' --delay 3.5`
 - Fetch version-pinned arXiv BibTeX: `fetch_bib.py arxiv-bib 2503.06938v1 2506.17332v1`
-- Fetch DOI BibTeX (with CrossRef fallback): `fetch_bib.py doi 10.1109/ACCESS.2021.3095676`
+- Fetch BibTeX for one or more DOIs (CrossRef primary with retraction/`update-to` warnings, content-negotiation fallback): `fetch_bib.py doi 10.1109/ACCESS.2021.3058219 --delay 0.5`
 - Validate `.bib` file offline: `fetch_bib.py check-bib papers/<slug>/references.bib`
 
 ## Definition of Done
