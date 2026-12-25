@@ -162,6 +162,71 @@ class TestAuditClaims(unittest.TestCase):
         self.assertEqual(matched_vals, [38.0, 84.98])
         self.assertEqual(unmatched_vals, [5.16, 38.1])
 
+    def test_role_separation_prevents_bound_and_spread_saturation(self):
+        facts = {
+            "facts": [
+                {
+                    "source": "stats.json",
+                    "category": "generic",
+                    "key": "exp3.M4.f1_score.mean",
+                    "role": "primary",
+                    "value": 82.03,
+                    "pct": 82.03,
+                },
+                {
+                    "source": "stats.json",
+                    "category": "generic",
+                    "key": "exp2.M4.URFD.f1_score.ci95_lower",
+                    "role": "bound",
+                    "value": 82.03,
+                    "pct": 82.03,
+                },
+                {
+                    "source": "stats.json",
+                    "category": "generic",
+                    "key": "exp3.posetcn.balanced_accuracy.std",
+                    "role": "spread",
+                    "value": 7.40,
+                    "pct": 7.40,
+                },
+                {
+                    "source": "stats.json",
+                    "category": "generic",
+                    "key": "exp1.urfd.accuracy.lower_pct",
+                    "role": "bound",
+                    "value": 72.38,
+                    "pct": 72.38,
+                },
+                {
+                    "source": "stats.json",
+                    "category": "generic",
+                    "key": "exp1.urfd.accuracy.upper_pct",
+                    "role": "bound",
+                    "value": 89.91,
+                    "pct": 89.91,
+                },
+            ]
+        }
+        tex = "\n".join(
+            [
+                r"Macro F1 reached 82.03\% with persistence drop 7.4\%.",
+                r"Dispersion was 88.07$\pm$7.40\% and CI [72.38\%, 89.91\%].",
+            ]
+        )
+        res = audit_claims.check_tex_against_facts(tex, facts)
+        # Standalone 82.03% prefers primary over bound; standalone 7.4% does NOT collide with std
+        self.assertEqual([u["claimed_pct"] for u in res["unmatched"]], [7.4])
+        by_line_val = {(m["line"], m["claimed_pct"]): m["matches"][0] for m in res["matched"]}
+        self.assertEqual(by_line_val[(1, 82.03)]["key"], "exp3.M4.f1_score.mean")
+        self.assertEqual(by_line_val[(2, 7.40)]["role"], "spread")
+        self.assertEqual(by_line_val[(2, 72.38)]["role"], "bound")
+        self.assertEqual(by_line_val[(2, 89.91)]["role"], "bound")
+
+        # Opt-in --include-bounds restores permissive matching while keeping primary ranked first
+        res_all = audit_claims.check_tex_against_facts(tex, facts, include_bounds=True)
+        self.assertEqual(res_all["unmatched"], [])
+        self.assertEqual(res_all["matched"][0]["matches"][0]["key"], "exp3.M4.f1_score.mean")
+
 
 if __name__ == "__main__":
     unittest.main()

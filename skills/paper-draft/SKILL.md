@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux"
 metadata:
   author: GAS_project
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Paper Drafting

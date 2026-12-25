@@ -15,6 +15,21 @@ PLACEHOLDER_RE = re.compile(
     re.IGNORECASE,
 )
 PCT_RE = re.compile(r"(?<![A-Za-z0-9.])(\d{1,3}(?:\.\d+)?)\s*\\%|(?<![A-Za-z0-9.])(\d{1,3}(?:\.\d+)?)\s*%")
+SPREAD_CTX_RE = re.compile(
+    r"(?:\\pm|±|\+/-|\b(?:SD|SEM|IQR)\s*(?:=|:|of)?)\s*\$?\s*$"
+)
+SPREAD_LEAVES = {"std", "sem", "iqr"}
+BOUND_LEAVES = {
+    "ci95_lower",
+    "ci95_upper",
+    "ci95_margin",
+    "lower_pct",
+    "upper_pct",
+    "q25",
+    "q75",
+    "min",
+    "max",
+}
 
 
 def _configure_stdio():
@@ -26,11 +41,21 @@ def _configure_stdio():
                 pass
 
 
+def _fact_role(key):
+    leaf = str(key).rsplit(".", 1)[-1].lower()
+    if leaf in SPREAD_LEAVES:
+        return "spread"
+    if leaf in BOUND_LEAVES:
+        return "bound"
+    return "primary"
+
+
 def _add_fact(facts, source, category, key, value, pct=None):
     item = {
         "source": str(source),
         "category": category,
         "key": key,
+        "role": _fact_role(key),
         "value": value,
     }
     if pct is not None:
@@ -132,7 +157,20 @@ PROPORTION_KEYS = {
     "rate",
 }
 PERCENT_KEYS = {"pct", "lower_pct", "upper_pct", "percent", "percentage"}
-STAT_SUMMARY_KEYS = {"mean", "std", "sem", "ci95_lower", "ci95_upper", "ci95_margin"}
+STAT_SUMMARY_KEYS = {
+    "mean",
+    "median",
+    "std",
+    "sem",
+    "iqr",
+    "q25",
+    "q75",
+    "min",
+    "max",
+    "ci95_lower",
+    "ci95_upper",
+    "ci95_margin",
+}
 
 
 def _walk_generic(obj, source, facts, prefix="", depth=0, max_depth=8):
@@ -213,7 +251,9 @@ def extract_facts_from_files(paths):
     return {"generated_from": [str(f) for f in unique_files], "facts": facts}
 
 
-def check_tex_against_facts(tex_text, facts_payload, tolerance=0.05, source_name="draft.tex"):
+def check_tex_against_facts(
+    tex_text, facts_payload, tolerance=0.05, source_name="draft.tex", include_bounds=False
+):
     """Scan .tex/.md text for placeholders and match percentage claims against facts."""
     facts = facts_payload.get("facts") or []
     pct_facts = [f for f in facts if isinstance(f.get("pct"), (int, float))]
@@ -237,13 +277,34 @@ def check_tex_against_facts(tex_text, facts_payload, tolerance=0.05, source_name
         for m in PCT_RE.finditer(line):
             val_str = m.group(1) if m.group(1) is not None else m.group(2)
             val = float(val_str)
+            prefix_ctx = line[max(0, m.start() - 20) : m.start()]
+            right_ctx = line[m.end() : m.end() + 30]
+            is_spread_ctx = bool(SPREAD_CTX_RE.search(prefix_ctx))
+            left_after_close = prefix_ctx.rsplit("]", 1)[-1]
+            right_before_open = right_ctx.split("[", 1)[0]
+            is_bound_ctx = ("[" in left_after_close) and ("]" in right_before_open)
+
+            if is_spread_ctx:
+                preferred_role = "spread"
+                allowed_roles = {"primary", "spread", "bound"} if include_bounds else {"spread"}
+            elif is_bound_ctx:
+                preferred_role = "bound"
+                allowed_roles = {"primary", "spread", "bound"} if include_bounds else {"bound", "primary"}
+            else:
+                preferred_role = "primary"
+                allowed_roles = {"primary", "spread", "bound"} if include_bounds else {"primary"}
+
             hits = []
             for f in pct_facts:
+                role = f.get("role") or _fact_role(f.get("key", ""))
+                if role not in allowed_roles:
+                    continue
                 diff = abs(val - float(f["pct"]))
                 if diff <= tolerance:
                     hits.append(
                         {
                             "key": f["key"],
+                            "role": role,
                             "fact_pct": round(float(f["pct"]), 4),
                             "diff": round(diff, 4),
                             "source": f["source"],
@@ -257,7 +318,10 @@ def check_tex_against_facts(tex_text, facts_payload, tolerance=0.05, source_name
                 "snippet": line.strip()[:160],
             }
             if hits:
-                entry["matches"] = sorted(hits, key=lambda x: x["diff"])
+                entry["matches"] = sorted(
+                    hits,
+                    key=lambda x: (0 if x["role"] == preferred_role else 1, x["diff"]),
+                )
                 matched.append(entry)
             else:
                 unmatched.append(entry)
@@ -265,6 +329,7 @@ def check_tex_against_facts(tex_text, facts_payload, tolerance=0.05, source_name
     return {
         "file": source_name,
         "tolerance": tolerance,
+        "include_bounds": include_bounds,
         "errors": errors,
         "matched": matched,
         "unmatched": unmatched,
@@ -349,7 +414,11 @@ def cmd_check_tex(args):
     tex_text = tex_path.read_text(encoding="utf-8", errors="replace")
     facts_payload = json.loads(facts_path.read_text(encoding="utf-8", errors="replace"))
     report = check_tex_against_facts(
-        tex_text, facts_payload, tolerance=args.tolerance, source_name=str(tex_path)
+        tex_text,
+        facts_payload,
+        tolerance=args.tolerance,
+        source_name=str(tex_path),
+        include_bounds=args.include_bounds,
     )
 
     if args.json:
@@ -418,6 +487,11 @@ def build_parser():
     p_ct.add_argument("tex_file", help="Path to .tex or .md file")
     p_ct.add_argument("--facts", required=True, help="Facts JSON from extract-facts")
     p_ct.add_argument("--tolerance", type=float, default=0.05, help="Allowed percentage-point delta")
+    p_ct.add_argument(
+        "--include-bounds",
+        action="store_true",
+        help="Allow standalone percentages to match spread/CI-bound facts",
+    )
     p_ct.add_argument("--strict", action="store_true", help="Exit non-zero if any percentage is unmatched")
     p_ct.add_argument("--json", action="store_true")
 

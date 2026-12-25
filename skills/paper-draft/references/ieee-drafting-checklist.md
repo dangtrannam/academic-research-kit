@@ -20,7 +20,7 @@
 ## 3. Follow-Up Paper Self-Overlap Guardrails (e.g., Paper 2 vs Paper 1)
 - [ ] Cite Paper 1 explicitly as prior work and named baseline.
 - [ ] Reuse **zero** verbatim prose, sentences, or copied paragraphs from Paper 1.
-- [ ] Run an automated n-gram (e.g., 7-gram) overlap check against the cited prior paper `.tex` before marking zero verbatim reuse verified.
+- [ ] Run `audit_latex.py overlap <main.tex> --against <prior.tex> --ngram 7 --fail-on-error` before marking zero verbatim reuse verified.
 - [ ] Summarize the prior rule engine in at most one concise paragraph.
 - [ ] Keep Paper 1's architecture/SLM/Redis details out of scope (at most one integration sentence).
 
@@ -33,4 +33,4 @@
 - [ ] Table consistency: one model/configuration per row (never merge metrics from two arms into one row) and symmetric metric columns across datasets with class ratios disclosed.
 - [ ] All figures use vector PDF (plots/diagrams) or high-DPI PNG (montages/frames) with standalone captions.
 - [ ] Pre-handoff compile gate: full `pdflatex -> bibtex -> pdflatex -> pdflatex` exits clean, page count fits `venue-profiles.md`, no `Overfull \hbox >= 10 pt`, and figures/pages pass a visual inspection.
-- [ ] Page budget trimmed via concise prose or appendix moves, never via smaller fonts or narrower margins.
+- [ ] Page budget trimmed via concise prose, `@IEEEtranBSTCTL` (`bstctl.bib` + `\bstctlcite` to suppress verbose URLs or force `et al.` without deleting `.bib` provenance), or appendix moves—never via smaller fonts or narrower margins.

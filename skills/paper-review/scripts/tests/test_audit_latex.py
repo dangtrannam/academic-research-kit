@@ -1,3 +1,5 @@
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -195,6 +197,75 @@ class TestAuditLatex(unittest.TestCase):
 
             report_ok = audit_latex.run_audit("logs", [str(tex_p)], venue="ieee", max_pages=9)
             self.assertFalse(any("pages" in f["message"] for f in report_ok["flags"]))
+
+    def test_find_logs_ignores_stale_redirect_logs_when_tex_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tex_p = root / "main.tex"
+            tex_p.write_text(r"\section{Clean}", encoding="utf-8")
+            (root / "main.log").write_text("Output written on main.pdf (8 pages, 1000 bytes).\n", encoding="utf-8")
+            (root / "build1.log").write_text(
+                "LaTeX Warning: Citation `StalePass1' on page 1 undefined on input line 9.\n",
+                encoding="utf-8",
+            )
+            report_file = audit_latex.run_audit("logs", [str(tex_p)], venue="ieee", max_pages=8)
+            self.assertEqual(report_file["flags"], [])
+
+            report_dir = audit_latex.run_audit("logs", [str(root)], venue="ieee", max_pages=8)
+            self.assertEqual(report_dir["flags"], [])
+
+    def test_overlap_check_and_fail_on_error_exit_codes(self):
+        prior_tex = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\author{Shared Author Name and Shared University Affiliation Department}",
+                r"\begin{document}",
+                r"\maketitle",
+                r"Our six biomechanical threshold rules inspect twenty consecutive skeleton frames.",
+                r"\end{document}",
+            ]
+        )
+        clean_followup = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\author{Shared Author Name and Shared University Affiliation Department}",
+                r"\begin{document}",
+                r"\maketitle",
+                r"We evaluate a connected geodesic graph classifier across three unseen datasets.",
+                r"\end{document}",
+            ]
+        )
+        copied_followup = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\begin{document}",
+                r"\maketitle",
+                r"As before, our six biomechanical threshold rules inspect twenty consecutive frames.",
+                r"\end{document}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p1 = root / "paper1.tex"
+            p2_ok = root / "paper2_ok.tex"
+            p2_bad = root / "paper2_bad.tex"
+            p1.write_text(prior_tex, encoding="utf-8")
+            p2_ok.write_text(clean_followup, encoding="utf-8")
+            p2_bad.write_text(copied_followup, encoding="utf-8")
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                ok_code = audit_latex.main(
+                    ["overlap", str(p2_ok), "--against", str(p1), "--ngram", "7", "--fail-on-error", "--json"]
+                )
+                report_only_code = audit_latex.main(
+                    ["overlap", str(p2_bad), "--against", str(p1), "--ngram", "7", "--json"]
+                )
+                fail_code = audit_latex.main(
+                    ["overlap", str(p2_bad), "--against", str(p1), "--ngram", "7", "--fail-on-error", "--json"]
+                )
+            self.assertEqual(ok_code, 0)
+            self.assertEqual(report_only_code, 0)
+            self.assertEqual(fail_code, 1)
 
 
 if __name__ == "__main__":

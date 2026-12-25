@@ -530,18 +530,106 @@ LOG_PKG_RE = re.compile(r"^Package (biblatex|natbib|biber|cite) Warning:\s*(.*)"
 def find_logs(paths, override):
     if override:
         return [os.path.abspath(x) for x in override if os.path.isfile(x)]
-    tex_root, _ = find_bib_context(paths, None)
     logs = []
-    for ext in ("*.blg", "*.log"):
-        logs.extend(glob.glob(os.path.join(tex_root, "**", ext), recursive=True))
+    explicit_tex_count = 0
     for p in paths:
         ap = os.path.abspath(p)
         if os.path.isfile(ap) and ap.endswith(".tex"):
+            explicit_tex_count += 1
             stem = ap[:-4]
             for ext in (".blg", ".log"):
                 if os.path.isfile(stem + ext):
                     logs.append(stem + ext)
+        elif os.path.isdir(ap):
+            dir_candidates = []
+            for ext in ("*.blg", "*.log"):
+                dir_candidates.extend(glob.glob(os.path.join(ap, "**", ext), recursive=True))
+            matched_to_tex = [
+                c for c in dir_candidates if os.path.isfile(os.path.splitext(c)[0] + ".tex")
+            ]
+            logs.extend(matched_to_tex if matched_to_tex else dir_candidates)
+
+    if explicit_tex_count > 0 and not logs:
+        tex_root, _ = find_bib_context(paths, None)
+        for root_tex in sorted(glob.glob(os.path.join(tex_root, "*.tex"))):
+            stem = root_tex[:-4]
+            for ext in (".blg", ".log"):
+                if os.path.isfile(stem + ext):
+                    logs.append(stem + ext)
+
     return list(dict.fromkeys(os.path.abspath(x) for x in logs))
+
+
+DISPLAY_MATH_BLOCK_RE = re.compile(
+    r"\\begin\{(?:equation|align|gather|multline|displaymath|math|eqnarray)\*?\}.*?"
+    r"\\end\{(?:equation|align|gather|multline|displaymath|math|eqnarray)\*?\}",
+    re.DOTALL,
+)
+BIB_END_SPLIT_RE = re.compile(
+    r"\\(?:begin\{thebibliography\}|bibliography\s*\{|printbibliography\b|end\{document\})"
+)
+
+
+def extract_body_prose_tokens(tex_text):
+    """Extract normalized lowercase word tokens from post-\\maketitle manuscript body."""
+    clean_text, _ = strip_comments_preserve_lines(tex_text.splitlines())
+    maketitle_idx = clean_text.find(r"\maketitle")
+    if maketitle_idx != -1:
+        body = clean_text[maketitle_idx + len(r"\maketitle") :]
+    else:
+        doc_idx = clean_text.find(r"\begin{document}")
+        body = clean_text[doc_idx + len(r"\begin{document}") :] if doc_idx != -1 else clean_text
+
+    end_match = BIB_END_SPLIT_RE.search(body)
+    if end_match:
+        body = body[: end_match.start()]
+
+    body = DISPLAY_MATH_BLOCK_RE.sub(" ", body)
+    body = VERB_RE.sub(" ", body)
+    body = SAFE_ARG_CMDS.sub(" ", body)
+    body = HREF_RE.sub(" ", body)
+    body = INLINE_MATH_RE.sub(" ", body)
+    body = re.sub(r"\\[a-zA-Z@]+\*?", " ", body)
+    return re.findall(r"[a-z0-9]+", body.lower())
+
+
+def check_overlap(files, against_paths, results, ngram=7, max_shared=0):
+    """Flag shared post-\\maketitle n-grams against one or more prior .tex files."""
+    if ngram < 2:
+        raise ValueError(f"--ngram must be >= 2, got {ngram}")
+    prior_files = gather_tex(against_paths)
+    if not prior_files:
+        raise FileNotFoundError("No prior .tex files found for --against.")
+
+    prior_ngrams = {}
+    for pf in prior_files:
+        ptoks = extract_body_prose_tokens(Path(pf).read_text(encoding="utf-8", errors="replace"))
+        for i in range(max(0, len(ptoks) - ngram + 1)):
+            gram = tuple(ptoks[i : i + ngram])
+            prior_ngrams.setdefault(gram, pf)
+
+    for f in files:
+        if any(os.path.abspath(f) == os.path.abspath(pf) for pf in prior_files):
+            continue
+        toks = extract_body_prose_tokens(Path(f).read_text(encoding="utf-8", errors="replace"))
+        hits = []
+        seen_grams = set()
+        for i in range(max(0, len(toks) - ngram + 1)):
+            gram = tuple(toks[i : i + ngram])
+            if gram in prior_ngrams and gram not in seen_grams:
+                seen_grams.add(gram)
+                hits.append((" ".join(gram), prior_ngrams[gram]))
+        if len(hits) > max_shared:
+            samples = "; ".join(f"'{phrase}'" for phrase, _ in hits[:3])
+            flag(
+                results,
+                f,
+                1,
+                "overlap",
+                f"Found {len(hits)} shared {ngram}-gram(s) with prior work (max allowed {max_shared}): {samples}",
+                samples,
+                severity="error",
+            )
 
 
 def check_logs(
@@ -594,6 +682,7 @@ def check_logs(
                         i,
                         "logs",
                         f"Compiled PDF has {pages} pages, exceeding --max-pages {max_pages}",
+                        severity="error",
                     )
                     continue
                 mp = LOG_PKG_RE.match(line)
@@ -602,11 +691,22 @@ def check_logs(
 
 
 def run_audit(
-    check, paths, venue="ieee", bib_override=None, log_override=None, max_overfull_pt=10.0, max_pages=None
+    check,
+    paths,
+    venue="ieee",
+    bib_override=None,
+    log_override=None,
+    max_overfull_pt=10.0,
+    max_pages=None,
+    against_paths=None,
+    ngram=7,
+    max_shared=0,
 ):
     files = gather_tex(paths)
     if not files:
         raise FileNotFoundError("No .tex files found in given paths.")
+    if check == "overlap" and not against_paths:
+        raise ValueError("Check 'overlap' requires --against <prior.tex>.")
 
     per_file = (
         ["captions", "equations", "headings", "latex-syntax"]
@@ -615,6 +715,7 @@ def run_audit(
     )
     run_cites = check in ("all", "citations")
     run_logs = check in ("all", "logs")
+    run_overlap = check == "overlap" or (check == "all" and bool(against_paths))
 
     parsed = {}
     all_labels = set()
@@ -660,6 +761,8 @@ def run_audit(
             max_overfull_pt=max_overfull_pt,
             max_pages=max_pages,
         )
+    if run_overlap:
+        check_overlap(files, against_paths, results, ngram=ngram, max_shared=max_shared)
 
     return {"files": files, "venue": venue, "flags": results}
 
@@ -668,12 +771,38 @@ def build_parser():
     ap = argparse.ArgumentParser(description="Venue-aware LaTeX & citation audit (report-only).")
     ap.add_argument(
         "check",
-        choices=["captions", "equations", "headings", "latex-syntax", "citations", "logs", "all"],
+        choices=[
+            "captions",
+            "equations",
+            "headings",
+            "latex-syntax",
+            "citations",
+            "logs",
+            "overlap",
+            "all",
+        ],
     )
     ap.add_argument("paths", nargs="+", help=".tex files or directories")
     ap.add_argument("--venue", choices=["ieee", "ml-conf", "thesis"], default="ieee")
     ap.add_argument("--bib", nargs="*", help="Explicit .bib file(s)")
     ap.add_argument("--log", nargs="*", help="Explicit .blg/.log file(s)")
+    ap.add_argument(
+        "--against",
+        nargs="*",
+        help="Prior .tex file(s) or directories for post-\\maketitle n-gram self-overlap check",
+    )
+    ap.add_argument(
+        "--ngram",
+        type=int,
+        default=7,
+        help="Word n-gram length for overlap check (default 7)",
+    )
+    ap.add_argument(
+        "--max-shared",
+        type=int,
+        default=0,
+        help="Maximum allowed shared n-grams before flagging an error (default 0)",
+    )
     ap.add_argument(
         "--max-overfull-pt",
         type=float,
@@ -685,6 +814,16 @@ def build_parser():
         type=int,
         default=None,
         help="Flag compiled PDFs exceeding this page count",
+    )
+    ap.add_argument(
+        "--fail-on-error",
+        action="store_true",
+        help="Exit with code 1 when any error-severity flag is present",
+    )
+    ap.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with code 1 when any flag (error, warning, or info) is present",
     )
     ap.add_argument("--json", action="store_true")
     return ap
@@ -702,16 +841,25 @@ def main(argv=None):
             log_override=args.log,
             max_overfull_pt=args.max_overfull_pt,
             max_pages=args.max_pages,
+            against_paths=args.against,
+            ngram=args.ngram,
+            max_shared=args.max_shared,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
+    flags = report["flags"]
+    exit_code = 0
+    if args.strict and flags:
+        exit_code = 1
+    elif args.fail_on_error and any(f["severity"] == "error" for f in flags):
+        exit_code = 1
+
     if args.json:
         print(json.dumps(report, indent=2))
-        return 0
+        return exit_code
 
-    flags = report["flags"]
     if not flags:
         print(f"OK - no {args.check} flags across {len(report['files'])} file(s) [venue={report['venue']}].")
         return 0
@@ -730,7 +878,7 @@ def main(argv=None):
     print(
         f"\n{len(flags)} flag(s) across {len(report['files'])} file(s) [venue={report['venue']}]. Verify in context."
     )
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

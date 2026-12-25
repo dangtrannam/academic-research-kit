@@ -1,3 +1,5 @@
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -40,8 +42,50 @@ class TestComputeStats(unittest.TestCase):
         self.assertEqual(res["df"], 2)
         self.assertAlmostEqual(res["mean"], 95.0, places=6)
         self.assertAlmostEqual(res["std"], 1.0, places=6)
+        self.assertAlmostEqual(res["median"], 95.0, places=6)
+        self.assertAlmostEqual(res["iqr"], 1.0, places=6)
+        self.assertEqual(res["min"], 94.0)
+        self.assertEqual(res["max"], 96.0)
         self.assertLess(res["ci95_lower"], 95.0)
         self.assertGreater(res["ci95_upper"], 95.0)
+
+        skewed = compute_stats.multi_seed_stats([82.30, 88.20, 88.20, 90.49, 91.15])
+        self.assertAlmostEqual(skewed["median"], 88.20, places=6)
+        self.assertAlmostEqual(skewed["iqr"], 2.29, places=2)
+
+    def test_holm_bonferroni_step_down_and_cli(self):
+        pairs = [
+            ("M2_vs_M4", 9.35e-8),
+            ("TCN_vs_M4", 0.0051),
+            ("M4D_vs_M4", 1.0),
+            ("M0_vs_M5", 0.0009),
+        ]
+        res = compute_stats.holm_bonferroni(pairs, alpha=0.05)
+        self.assertEqual([r["label"] for r in res], ["M2_vs_M4", "TCN_vs_M4", "M4D_vs_M4", "M0_vs_M5"])
+        by_lbl = {r["label"]: r for r in res}
+        self.assertEqual(by_lbl["M2_vs_M4"]["rank"], 1)
+        self.assertEqual(by_lbl["M2_vs_M4"]["multiplier"], 4)
+        self.assertTrue(by_lbl["M2_vs_M4"]["reject"])
+        self.assertEqual(by_lbl["M0_vs_M5"]["rank"], 2)
+        self.assertEqual(by_lbl["M0_vs_M5"]["multiplier"], 3)
+        self.assertAlmostEqual(by_lbl["M0_vs_M5"]["p_holm"], 0.0027, places=6)
+        self.assertEqual(by_lbl["TCN_vs_M4"]["rank"], 3)
+        self.assertEqual(by_lbl["TCN_vs_M4"]["multiplier"], 2)
+        self.assertAlmostEqual(by_lbl["TCN_vs_M4"]["p_holm"], 0.0102, places=6)
+        self.assertEqual(by_lbl["M4D_vs_M4"]["p_holm"], 1.0)
+        self.assertFalse(by_lbl["M4D_vs_M4"]["reject"])
+
+        # Step-down monotonicity check: rank-2 adjusted p cannot fall below rank-1 adjusted p
+        mono = compute_stats.holm_bonferroni([0.02, 0.021, 0.50])
+        self.assertAlmostEqual(mono[0]["p_holm"], 0.06, places=6)
+        self.assertAlmostEqual(mono[1]["p_holm"], 0.06, places=6)
+
+        with self.assertRaises(ValueError):
+            compute_stats.holm_bonferroni([])
+        with self.assertRaises(ValueError):
+            compute_stats.holm_bonferroni([1.2])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(compute_stats.main(["holm", "a=0.01", "b=0.20", "--json"]), 0)
 
     def test_parse_eval_json_and_latex(self):
         fixture = {

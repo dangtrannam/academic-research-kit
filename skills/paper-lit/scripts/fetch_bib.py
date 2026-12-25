@@ -115,11 +115,13 @@ def entry_to_bibtex(entry):
     key_suffix = _clean_cite_token(ver_id)
     key = f"{first_surname}{year}_{key_suffix}"
     author_field = " and ".join(authors)
+    journal_field = entry.get("journal_ref") or f"arXiv preprint arXiv:{ver_id}"
     lines = [
         f"@article{{{key},",
         f"  title         = {{{{{entry.get('title', '')}}}}},",
         f"  author        = {{{author_field}}},",
         f"  year          = {{{year}}},",
+        f"  journal       = {{{journal_field}}},",
         f"  eprint        = {{{ver_id}}},",
         "  archivePrefix = {arXiv},",
         f"  primaryClass  = {{{entry.get('primary_category', 'cs.CV')}}},",
@@ -343,6 +345,22 @@ def validate_bib_text(text):
                         "message": f"Entry '{key}' missing '{req}' field",
                     }
                 )
+        if entry_type == "article" and "journal" not in fields:
+            warnings.append(
+                {
+                    "line": line_no,
+                    "key": key,
+                    "message": f"Entry '{key}' (@article) missing 'journal' field (required by IEEEtran.bst)",
+                }
+            )
+        elif entry_type in ("inproceedings", "conference") and "booktitle" not in fields:
+            warnings.append(
+                {
+                    "line": line_no,
+                    "key": key,
+                    "message": f"Entry '{key}' (@{entry_type}) missing 'booktitle' field",
+                }
+            )
     return {"errors": errors, "warnings": warnings, "entry_count": checked_count}
 
 
@@ -472,6 +490,11 @@ def cmd_arxiv_bib(args):
         if entry.get("journal_ref"):
             print(
                 f"% NOTE: {entry['versioned_id']} has journal_ref: {entry['journal_ref']}",
+                file=sys.stderr,
+            )
+        if entry.get("comment"):
+            print(
+                f"% NOTE: {entry['versioned_id']} comment: {entry['comment']}",
                 file=sys.stderr,
             )
         blocks.append(entry_to_bibtex(entry))

@@ -44,18 +44,19 @@ Run from the repository root (`D:\FSB_Final_Capstone_Project\GAS_project`):
   uv run python .agents/plugins/research-kit/skills/paper-lit/scripts/fetch_bib.py check-bib thesis_report/Aegis_thesis_report/References/references.bib
   ```
 
-- **Compute 95% Wilson CIs and LaTeX rows from Paper 2 evaluation JSONs (`paper-exp`):**
+- **Compute 95% Wilson CIs, multi-seed median/IQR, Holm-Bonferroni p-values, and LaTeX rows (`paper-exp`):**
   ```powershell
   uv run python .agents/plugins/research-kit/skills/paper-exp/scripts/compute_stats.py from-eval fall-detection-training/evaluation_urfd_20251025_005451.json fall-detection-training/evaluation_GMDCSA24_20251025_011227.json fall-detection-training/evaluation_le2i_20251025_013051.json --latex
+  uv run python .agents/plugins/research-kit/skills/paper-exp/scripts/compute_stats.py holm M0_vs_M4=0.0107 TCN_vs_M4=0.0051
   ```
 
-- **Extract facts and reconcile `.tex` numbers (`paper-audit`):**
+- **Extract role-tagged facts and reconcile `.tex` numbers (`paper-audit`):**
   ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py extract-facts fall-detection-training/evaluation_urfd_20251025_005451.json fall-detection-training/evaluation_GMDCSA24_20251025_011227.json fall-detection-training/evaluation_le2i_20251025_013051.json fall-detection-training/optuna_study_results.json fall-detection-training/enhanced_error_analysis_report.json --out outputs/paper2-facts.json
-  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py check-tex papers/paper2/main.tex --facts outputs/paper2-facts.json
+  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py extract-facts outputs/paper2-v2-results --out outputs/paper2-stgcn-fall-facts.json
+  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py check-tex papers/paper2-stgcn-fall/main.tex --facts outputs/paper2-stgcn-fall-facts.json
   ```
 
-- **Audit an IEEEtran manuscript without thesis false positives (`paper-review`):**
+- **Audit an IEEEtran manuscript and check n-gram self-overlap (`paper-review`):**
   ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-review/scripts/audit_latex.py all thesis_report/IEEE_template/conference_101719.tex --venue ieee
+  uv run python .agents/plugins/research-kit/skills/paper-review/scripts/audit_latex.py all papers/paper2-stgcn-fall/main.tex --venue ieee --max-pages 8 --against thesis_report/IEEE_template/conference_101719.tex --fail-on-error
   ```

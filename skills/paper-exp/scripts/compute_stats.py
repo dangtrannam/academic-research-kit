@@ -132,12 +132,14 @@ def mcnemar_exact(b, c):
 
 
 def multi_seed_stats(values):
-    """Compute mean, sample std, SEM, and 95% Student-t CI across seed runs."""
+    """Compute mean, sample std, median, IQR, SEM, and 95% Student-t CI across seed runs."""
     if len(values) < 2:
         raise ValueError("multi-seed requires at least 2 values")
     n = len(values)
     mean_val = statistics.mean(values)
     std_val = statistics.stdev(values)
+    med_val = statistics.median(values)
+    q25, _, q75 = statistics.quantiles(values, n=4, method="inclusive")
     sem_val = std_val / math.sqrt(n)
     df = n - 1
     t_crit = T_CRIT_95.get(df, Z_TABLE[0.95])
@@ -147,12 +149,59 @@ def multi_seed_stats(values):
         "df": df,
         "mean": mean_val,
         "std": std_val,
+        "median": med_val,
+        "q25": q25,
+        "q75": q75,
+        "iqr": q75 - q25,
+        "min": min(values),
+        "max": max(values),
         "sem": sem_val,
         "t_crit_95": t_crit,
         "ci95_lower": mean_val - margin,
         "ci95_upper": mean_val + margin,
         "ci95_margin": margin,
     }
+
+
+def holm_bonferroni(p_values, alpha=0.05):
+    """Compute step-down Holm-Bonferroni adjusted p-values for a family of tests.
+
+    Accepts a sequence of floats or (label, raw_p) pairs and preserves input order.
+    """
+    if not p_values:
+        raise ValueError("holm-bonferroni requires at least 1 p-value")
+    if not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    items = []
+    for idx, item in enumerate(p_values):
+        if isinstance(item, (tuple, list)):
+            if len(item) != 2:
+                raise ValueError(f"Expected (label, p_value) pair, got {item!r}")
+            label, raw_p = str(item[0]), float(item[1])
+        else:
+            label, raw_p = f"test_{idx + 1}", float(item)
+        if not (0.0 <= raw_p <= 1.0) or math.isnan(raw_p):
+            raise ValueError(f"p-value for '{label}' must be in [0, 1], got {raw_p}")
+        items.append((label, raw_p))
+
+    m = len(items)
+    ordered = sorted(enumerate(items), key=lambda x: (x[1][1], x[0]))
+    running_max = 0.0
+    results = [None] * m
+    for rank_idx, (orig_idx, (label, raw_p)) in enumerate(ordered):
+        mult = m - rank_idx
+        running_max = max(running_max, min(1.0, raw_p * mult))
+        results[orig_idx] = {
+            "label": label,
+            "raw_p": raw_p,
+            "rank": rank_idx + 1,
+            "multiplier": mult,
+            "m": m,
+            "p_holm": running_max,
+            "alpha": alpha,
+            "reject": running_max < alpha,
+        }
+    return results
 
 
 def parse_eval_json(data, source_name="", confidence=0.95):
@@ -294,8 +343,37 @@ def cmd_multi_seed(args):
         return 0
     print(
         f"n={res['n']}: mean={res['mean']:.4f} +/- std={res['std']:.4f} "
-        f"(SEM={res['sem']:.4f}, 95% t-CI: [{res['ci95_lower']:.4f}, {res['ci95_upper']:.4f}])"
+        f"(median={res['median']:.4f}, IQR={res['iqr']:.4f}, "
+        f"SEM={res['sem']:.4f}, 95% t-CI: [{res['ci95_lower']:.4f}, {res['ci95_upper']:.4f}])"
     )
+    return 0
+
+
+def _parse_holm_tokens(tokens):
+    parsed = []
+    for idx, tok in enumerate(tokens, 1):
+        if "=" in tok:
+            label, val_str = tok.split("=", 1)
+            label = label.strip() or f"test_{idx}"
+            parsed.append((label, float(val_str)))
+        else:
+            parsed.append((f"test_{idx}", float(tok)))
+    return parsed
+
+
+def cmd_holm(args):
+    pairs = _parse_holm_tokens(args.pvalues)
+    res = holm_bonferroni(pairs, alpha=args.alpha)
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"Holm-Bonferroni step-down (m={len(res)}, alpha={args.alpha:g}):")
+    for item in sorted(res, key=lambda x: x["rank"]):
+        verdict = "REJECT H0" if item["reject"] else "retain H0"
+        print(
+            f"  [r={item['rank']}/{item['m']}, x{item['multiplier']}] {item['label']}: "
+            f"raw_p={item['raw_p']:.6g} -> p_Holm={item['p_holm']:.6g} ({verdict})"
+        )
     return 0
 
 
@@ -320,9 +398,14 @@ def build_parser():
     p_m.add_argument("c", type=int, help="Model A wrong, Model B right")
     p_m.add_argument("--json", action="store_true")
 
-    p_s = sub.add_parser("multi-seed", help="Mean, SD, SEM, and 95% Student-t CI across seeds")
+    p_s = sub.add_parser("multi-seed", help="Mean, SD, median, IQR, SEM, and 95% Student-t CI across seeds")
     p_s.add_argument("values", nargs="+", type=float, help="Numeric metric values")
     p_s.add_argument("--json", action="store_true")
+
+    p_h = sub.add_parser("holm", help="Step-down Holm-Bonferroni adjustment for multiple p-values")
+    p_h.add_argument("pvalues", nargs="+", help="Raw p-values as floats or label=float tokens")
+    p_h.add_argument("--alpha", type=float, default=0.05, help="Family-wise significance threshold")
+    p_h.add_argument("--json", action="store_true")
     return ap
 
 
@@ -334,6 +417,7 @@ def main(argv=None):
         "from-eval": cmd_from_eval,
         "mcnemar": cmd_mcnemar,
         "multi-seed": cmd_multi_seed,
+        "holm": cmd_holm,
     }
     try:
         return dispatch[args.command](args)

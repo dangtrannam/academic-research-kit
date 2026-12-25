@@ -52,8 +52,13 @@ class TestFetchBib(unittest.TestCase):
         entry = fetch_bib.parse_arxiv_atom(SAMPLE_ATOM)["entries"][0]
         bib = fetch_bib.entry_to_bibtex(entry)
         self.assertIn("@article{Zahan2025_250306938v1,", bib)
+        self.assertIn("journal       = {arXiv preprint arXiv:2503.06938v1},", bib)
         self.assertIn("eprint        = {2503.06938v1},", bib)
         self.assertIn("author        = {Jane Zahan and Ali Hassan},", bib)
+
+        published_entry = dict(entry, journal_ref="IEEE DICTA 2021, pp. 1-7")
+        bib_pub = fetch_bib.entry_to_bibtex(published_entry)
+        self.assertIn("journal       = {IEEE DICTA 2021, pp. 1-7},", bib_pub)
 
     def test_crossref_to_bibtex(self):
         msg = {
@@ -180,6 +185,25 @@ class TestFetchBib(unittest.TestCase):
         bad_brace = "@article{broken,\n  title = {Unclosed\n"
         res2 = fetch_bib.validate_bib_text(bad_brace)
         self.assertTrue(any("Unbalanced" in e["message"] for e in res2["errors"]))
+
+    def test_validate_bib_warns_on_missing_journal_or_booktitle(self):
+        bib = """
+        @article{NoJournal2025,
+          author = {Alice Doe},
+          title = {Preprint Without Journal},
+          year = {2025}
+        }
+        @inproceedings{NoBooktitle2026,
+          author = {Bob Roe},
+          title = {Conference Entry Without Booktitle},
+          year = {2026}
+        }
+        """
+        res = fetch_bib.validate_bib_text(bib)
+        self.assertEqual(res["errors"], [])
+        warn_msgs = [w["message"] for w in res["warnings"]]
+        self.assertTrue(any("missing 'journal'" in m for m in warn_msgs))
+        self.assertTrue(any("missing 'booktitle'" in m for m in warn_msgs))
 
 
 if __name__ == "__main__":

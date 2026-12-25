@@ -44,8 +44,8 @@ Use these templates inside `paper-exp` to bridge raw experiments and paper draft
 ## 3. Local GPU / Docker Pre-Flight Checklist
 
 - [ ] Confirm execution environment (`local uv`, `Docker`, or `plan-only`) before running code.
-- [ ] Verify and document train/val/test split disjointness granularity per dataset (subject vs. room vs. camera vs. sequence — never a blanket label).
-- [ ] Isolate ablation factors (or enumerate every changed hyperparameter/augmentation explicitly for composite arms).
-- [ ] For thresholded operational metrics (e.g., FP/h), log sensitivity-matched operating points alongside fixed thresholds and reconcile isolated vs. end-to-end latency.
+- [ ] Verify and document train/val/test split disjointness granularity per dataset (subject vs. room vs. camera vs. sequence — never a blanket label), plus split provenance of any inherited HPO/Optuna priors.
+- [ ] Isolate both training and inference/post-processing ablation factors (e.g., stride vs. persistence gating), or enumerate every changed parameter explicitly for composite arms.
+- [ ] For thresholded operational metrics (e.g., FP/h), log sensitivity-matched operating points alongside fixed thresholds, benchmark both `1T` (`intra_op=1`) and multi-thread CPU latency alongside end-to-end preprocessing, and confirm OS background power/QoS throttling (such as Windows EcoQoS) is disabled.
 - [ ] Pin deterministic seed(s) and write outputs to a fresh path without overwriting existing checkpoints.
-- [ ] Save full confusion matrices and per-sample predictions on every test/OOF/LODO split so McNemar and Wilson CIs remain reproducible.
+- [ ] Save full confusion matrices and per-sample predictions on every test/OOF/LODO split so Holm-adjusted McNemar tests, Wilson CIs, and multi-seed median/IQR summaries remain reproducible.

@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: GAS_project
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Paper Literature & Provenance
@@ -35,7 +35,7 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 3. **Verify every citation (5-step rule).** Never write BibTeX from memory. For each cited work:
    1. Search via arXiv / CrossRef / Semantic Scholar or `[fetch_bib.py](./scripts/fetch_bib.py)`.
    2. Confirm existence in at least 2 independent sources when possible.
-   3. Retrieve BibTeX programmatically (`arxiv-bib` or `doi`).
+   3. Retrieve BibTeX programmatically (`arxiv-bib` or `doi`). Inspect stderr `% NOTE` lines for `journal_ref` or conference-acceptance `comment` notices on arXiv records and promote accepted papers to their canonical DOI or `@inproceedings` entry.
    4. Confirm the specific claim you intend to cite actually appears in the paper text or abstract.
    5. Add the entry to `.bib`; if any step fails, insert `[CITATION NEEDED]` or `\cite{PLACEHOLDER_authorYear_verify}` and surface it explicitly.
 4. **Synthesize matrix and provenance.** Build the competitor comparison matrix and `outputs/<slug>.provenance.md` using [provenance-and-matrix-template.md](./references/provenance-and-matrix-template.md).
