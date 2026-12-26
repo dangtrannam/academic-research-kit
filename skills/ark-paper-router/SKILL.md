@@ -31,6 +31,7 @@ Classify the user's current paper-writing stage, confirm or reuse the topic slug
 
 | Paper stage or user intent | Owning skill | Primary inputs | Primary outputs | Gate to advance |
 |---|---|---|---|---|
+| Stage 0 topic discovery, arXiv/Semantic Scholar impact & citation-graph exploration, initial gap/slug brief | `ark-paper-init` | Research idea, seed keywords, or seed paper IDs | `outputs/.plans/<slug>.md` (research brief, seed papers, proposed `<slug>`) | Proposed `<slug>`, target venue, and verified seed papers recorded |
 | Related-work search, citation verification, BibTeX generation, competitor comparison matrix | `ark-paper-lit` | Seed references, search queries, topic slug | Verified `.bib`, `outputs/<slug>-lit-matrix.md`, `outputs/<slug>.provenance.md` | `fetch_bib.py check-bib` passes; coverage status recorded honestly |
 | Claims-to-experiments map, local GPU/Docker runs, Wilson CIs, McNemar tests, experiment log | `ark-paper-exp` | Training/eval scripts, environment confirmation | Raw result JSONs, `outputs/.drafts/<slug>-experiment-log.md`, computed CIs/tests | Every claim maps to an artifact; stats computed programmatically |
 | Drafting or revising LaTeX sections from verified notes, `.bib`, and experiment log | `ark-paper-draft` | Venue profile, verified `.bib`, `outputs/.drafts/<slug>-experiment-log.md`, `outputs/<slug>-facts.json`, figures | `papers/<slug>/` LaTeX manuscript | Target sections drafted and compiled; ready for audit and review |
@@ -42,9 +43,9 @@ Classify the user's current paper-writing stage, confirm or reuse the topic slug
 The typical lifecycle flows forward and loops back when audits or simulated reviews expose gaps:
 
 ```text
-ark-paper-router -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
-                                          ^                                                      ^                   |
-                                          └──────────────────────────────────────────────────────┴──── iterate ──────┘
+ark-paper-router -> [ark-paper-init] -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
+                                                              ^                                                      ^                   |
+                                                              └──────────────────────────────────────────────────────┴──── iterate ──────┘
 ```
 
 Keep every run scoped by a short lowercase hyphenated `<slug>` (e.g., `graph-protocol-eval`):

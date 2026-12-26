@@ -1,6 +1,6 @@
 {
   "name": "academic-research-kit",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Artifact-verified academic paper workflow plugin for AI coding agents: literature provenance, statistical CIs/tests, claim-to-JSON auditing, LaTeX drafting, and adversarial pre-submission review.",
   "author": "dangtrannam",
   "license": "PolyForm-Noncommercial-1.0.0",

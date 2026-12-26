@@ -1,6 +1,6 @@
 # academic-research-kit
 
-An artifact-verified academic paper production plugin for AI coding agents (Antigravity and Claude Code). It enforces provenance-backed literature search, leakage-free experiment logging, deterministic claim-to-JSON auditing, venue-aware LaTeX drafting, and an adversarial multi-reviewer firewall—powered by four zero-dependency Python 3 standard-library CLI scripts.
+An artifact-verified academic paper production plugin for AI coding agents (Antigravity and Claude Code). It enforces early-stage arXiv/Semantic Scholar discovery, provenance-backed literature search, leakage-free experiment logging, deterministic claim-to-JSON auditing, venue-aware LaTeX drafting, and an adversarial multi-reviewer firewall—powered by five zero-dependency Python 3 standard-library CLI scripts.
 
 ## Repository Structure
 
@@ -12,6 +12,7 @@ academic-research-kit/
 │   └── AGENTS.md                   # Cross-skill invariants (provenance, traceability, venue separation)
 └── skills/
     ├── ark-paper-router/           # Stage classifier and artifact handoff
+    ├── ark-paper-init/             # Stage 0 topic discovery + scripts/discover_papers.py (arXiv + Semantic Scholar)
     ├── ark-paper-lit/              # Saturated lit search + scripts/fetch_bib.py
     ├── ark-paper-exp/              # Experiment contracts + scripts/compute_stats.py
     ├── ark-paper-audit/            # Fact extraction & reconciliation + scripts/audit_claims.py
@@ -22,17 +23,18 @@ academic-research-kit/
 ## Workflow Chain
 
 ```text
-ark-paper-router -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
-                                          ^                                                      ^                   |
-                                          └──────────────────────────────────────────────────────┴──── iterate ──────┘
+ark-paper-router -> [ark-paper-init] -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
+                                                              ^                                                      ^                   |
+                                                              └──────────────────────────────────────────────────────┴──── iterate ──────┘
 ```
 
 1. **`ark-paper-router`** — Classifies the current paper stage and hands off to the single owning skill with active artifacts and `<slug>`.
-2. **`ark-paper-lit`** — Saturated literature search, programmatic arXiv/CrossRef/DOI BibTeX fetching and retraction checks, competitor comparison matrix, and `.provenance.md` sidecar.
-3. **`ark-paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed / Holm-Bonferroni stats, and `outputs/.drafts/<slug>-experiment-log.md`.
-4. **`ark-paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
-5. **`ark-paper-audit`** — Deterministic extraction of role-tagged ground-truth facts from JSON artifacts (feeding `ark-paper-draft`), reconciliation against `.tex` claims, and post-edit verification on disk.
-6. **`ark-paper-review`** — Venue-aware mechanical LaTeX scan (citations, syntax, overfull boxes, page limits, post-`\maketitle` n-gram self-overlap) plus a 3-reviewer + Area Chair adversarial firewall.
+2. **`ark-paper-init`** — Stage 0 research discovery: scans arXiv preprints, inspects Semantic Scholar citation counts/graphs and author profiles, and writes `outputs/.plans/<slug>.md`.
+3. **`ark-paper-lit`** — Saturated literature search, programmatic arXiv/CrossRef/DOI BibTeX fetching and retraction checks, competitor comparison matrix, and `.provenance.md` sidecar.
+4. **`ark-paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed / Holm-Bonferroni stats, and `outputs/.drafts/<slug>-experiment-log.md`.
+5. **`ark-paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
+6. **`ark-paper-audit`** — Deterministic extraction of role-tagged ground-truth facts from JSON artifacts (feeding `ark-paper-draft`), reconciliation against `.tex` claims, and post-edit verification on disk.
+7. **`ark-paper-review`** — Venue-aware mechanical LaTeX scan (citations, syntax, overfull boxes, page limits, post-`\maketitle` n-gram self-overlap) plus a 3-reviewer + Area Chair adversarial firewall.
 
 ## Installation
 
@@ -52,7 +54,14 @@ claude --plugin-dir /path/to/academic-research-kit
 
 ## Quick Commands
 
-All four scripts require only **Python 3.10+** (pure standard library, tested on Linux, macOS, and Windows). Run them from your project root (adjusting `<plugin-dir>` to where this repo is installed, e.g., `.agents/plugins/academic-research-kit`):
+All five scripts require only **Python 3.10+** (pure standard library, tested on Linux, macOS, and Windows). Run them from your project root (adjusting `<plugin-dir>` to where this repo is installed, e.g., `.agents/plugins/academic-research-kit`):
+
+- **Discover seed papers, citation graphs, and author impact (`ark-paper-init`):**
+  ```bash
+  python <plugin-dir>/skills/ark-paper-init/scripts/discover_papers.py arxiv "graph neural network" --category cs.LG --sort date --max 10
+  python <plugin-dir>/skills/ark-paper-init/scripts/discover_papers.py s2-paper arXiv:2402.03300
+  python <plugin-dir>/skills/ark-paper-init/scripts/discover_papers.py s2-citations arXiv:2402.03300 --limit 10
+  ```
 
 - **Fetch arXiv/DOI BibTeX or validate a `.bib` file (`ark-paper-lit`):**
   ```bash

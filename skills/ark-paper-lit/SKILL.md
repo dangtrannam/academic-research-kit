@@ -22,7 +22,7 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 ## Activation Boundary
 
 - Use `ark-paper-lit` for prior-art sweeps, saturation checks, BibTeX generation/validation, head-to-head competitor comparison matrices, and `.provenance.md` sidecars.
-- Hand off experimental design and statistical runs to `ark-paper-exp`, claim-to-code auditing to `ark-paper-audit`, and LaTeX prose drafting to `ark-paper-draft`.
+- Hand off Stage 0 topic scoping and Semantic Scholar citation-graph/impact exploration to `ark-paper-init`, experimental design and statistical runs to `ark-paper-exp`, claim-to-code auditing to `ark-paper-audit`, and LaTeX prose drafting to `ark-paper-draft`.
 
 ## Workflow
 
