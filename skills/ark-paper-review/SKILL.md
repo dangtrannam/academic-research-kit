@@ -1,5 +1,5 @@
 ---
-name: paper-review
+name: ark-paper-review
 description: >-
   Run venue-aware mechanical LaTeX audits and an adversarial multi-reviewer
   firewall before submission. Use when checking IEEEtran or conference drafts
@@ -10,7 +10,7 @@ when_to_use: >-
   scientific peer review before submission.
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
-  author: GAS_project
+  author: dangtrannam
   version: "1.2.0"
 ---
 
@@ -20,14 +20,14 @@ Combine deterministic venue-aware LaTeX diagnostics (`audit_latex.py`) with a gr
 
 ## Activation Boundary
 
-- Use `paper-review` to audit `.tex` structure/syntax/citations/logs/self-overlap (`--venue ieee | ml-conf | thesis`), gather grounded review evidence notes, simulate a multi-reviewer + Area Chair critique, or triage external referee reports.
-- Hand off dissertation-only Doctor Axiom rewrites to `thesis-gold-standard`, metric/claim fact-checking to `paper-audit`, and new experiment runs to `paper-exp`.
+- Use `ark-paper-review` to audit `.tex` structure/syntax/citations/logs/self-overlap (`--venue ieee | ml-conf | thesis`), gather grounded review evidence notes, simulate a multi-reviewer + Area Chair critique, or triage external referee reports.
+- Hand off dissertation-only formatting rewrites to dedicated thesis workflows, metric/claim fact-checking to `ark-paper-audit`, and new experiment runs to `ark-paper-exp`.
 
 ## Workflow
 
 1. **Run the deterministic mechanical scan first.** Execute `[audit_latex.py](./scripts/audit_latex.py)` with the target venue (and `--against <prior.tex>` for follow-up papers):
    ```bash
-   uv run python .agents/plugins/research-kit/skills/paper-review/scripts/audit_latex.py all <tex-path-or-dir> --venue ieee --fail-on-error
+   python scripts/audit_latex.py all <tex-path-or-dir> --venue ieee --fail-on-error
    ```
    Triage every flag in context; discard genuine false positives and note why.
 2. **Write grounded evidence notes before critiquing.** Save `outputs/.drafts/<slug>-review-evidence.md` recording quoted/paraphrased claims, exact reported metrics, baseline comparisons, split/leakage details, and every local file or URL inspected.
@@ -37,11 +37,11 @@ Combine deterministic venue-aware LaTeX diagnostics (`audit_latex.py`) with a gr
 
 ## Script Usage (`audit_latex.py`)
 
-Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Full IEEEtran audit (page limit, overfull box, and error exit gate): `audit_latex.py all papers/paper2/main.tex --venue ieee --max-pages 8 --max-overfull-pt 10 --fail-on-error`
-- Post-`\maketitle` n-gram self-overlap check against prior paper(s): `audit_latex.py overlap papers/paper2/main.tex --against papers/paper1/main.tex --ngram 7 --fail-on-error`
-- ML conference (`natbib`): `audit_latex.py all papers/ml/main.tex --venue ml-conf`
-- Single check (e.g. `captions`, `equations`, `headings`, `latex-syntax`, `citations`, `logs`, `overlap`): `audit_latex.py citations papers/paper2/main.tex --venue ieee --json`
+Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scripts/audit_latex.py` relative to this skill directory):
+- Full IEEEtran audit (page limit, overfull box, and error exit gate): `scripts/audit_latex.py all papers/<slug>/main.tex --venue ieee --max-pages 8 --max-overfull-pt 10 --fail-on-error`
+- Post-`\maketitle` n-gram self-overlap check against prior paper(s): `scripts/audit_latex.py overlap papers/<slug>/main.tex --against papers/<prior-slug>/main.tex --ngram 7 --fail-on-error`
+- ML conference (`natbib`): `scripts/audit_latex.py all papers/<slug>/main.tex --venue ml-conf`
+- Single check (e.g. `captions`, `equations`, `headings`, `latex-syntax`, `citations`, `logs`, `overlap`): `scripts/audit_latex.py citations papers/<slug>/main.tex --venue ieee --json`
 
 ## Definition of Done
 

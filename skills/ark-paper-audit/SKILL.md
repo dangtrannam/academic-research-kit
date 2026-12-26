@@ -1,5 +1,5 @@
 ---
-name: paper-audit
+name: ark-paper-audit
 description: >-
   Reconcile paper claims, tables, hyperparameters, and code defaults against
   tracked repository JSONs and verify edits on disk. Use when auditing paper
@@ -10,7 +10,7 @@ when_to_use: >-
   code-vs-prose consistency, or verifying post-edit fixes on disk.
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
-  author: GAS_project
+  author: dangtrannam
   version: "1.2.0"
 ---
 
@@ -20,22 +20,22 @@ Ensure every quantitative claim, hyperparameter, and algorithmic detail in the m
 
 ## Activation Boundary
 
-- Use `paper-audit` to extract ground-truth facts from JSON results, reconcile `.tex` or `.md` numbers against those facts, check code-vs-prose fidelity, and prove post-edit fixes landed.
-- Hand off missing statistical calculations or training reruns to `paper-exp`, citation fetching to `paper-lit`, and adversarial peer review to `paper-review`.
+- Use `ark-paper-audit` to extract ground-truth facts from JSON results, reconcile `.tex` or `.md` numbers against those facts, check code-vs-prose fidelity, and prove post-edit fixes landed.
+- Hand off missing statistical calculations or training reruns to `ark-paper-exp`, citation fetching to `ark-paper-lit`, and adversarial peer review to `ark-paper-review`.
 
 ## Workflow
 
-1. **Build the ground-truth fact manifest.** Run `[audit_claims.py](./scripts/audit_claims.py) extract-facts` over all relevant evaluation, Optuna, and error-analysis JSON files to produce `outputs/<slug>-facts.json` (schema: `{"generated_from": [...], "facts": [{"source", "category", "key", "role", "value", "pct"?}]}`).
+1. **Build the ground-truth fact manifest.** Run `[audit_claims.py](./scripts/audit_claims.py) extract-facts` over all relevant evaluation, HPO, and error-analysis JSON files to produce `outputs/<slug>-facts.json` (schema: `{"generated_from": [...], "facts": [{"source", "category", "key", "role", "value", "pct"?}]}`).
 2. **Reconcile manuscript claims against facts.** Run `audit_claims.py check-tex` on `.tex` or `.md` files to flag placeholder markers (`[CITATION NEEDED]`, `TODO`, `TBD`, `PLACEHOLDER`, `??`) and reconcile percentage claims by role (`primary` point estimates by default, `spread` after `\pm`/`SD`/`IQR`, and `bound` inside `[lo, hi]`, avoiding coincidental CI-bound saturation; pass `--include-bounds` only when matching standalone bound prose).
 3. **Inspect code-vs-prose fidelity manually.** Compare claimed hyperparameters, window sizes, split disjointness logic, preprocessing flags, model defaults, non-percentage scalar claims (latency in `ms`, binary `MiB`/`GiB` vs. decimal `MB`/`GB` sizes, ratio multipliers), and equation fallback constants against actual training/export scripts. Record mismatches, omissions, and reproduction risks in `outputs/<slug>-audit.md` using [audit-report-template.md](./references/audit-report-template.md).
 4. **Verify edits on disk.** After fixing mismatches or downgrading unsupported claims, run `audit_claims.py verify-edits` with `--absent` and `--present` assertions before marking any finding `verified`.
 
 ## Script Usage (`audit_claims.py`)
 
-Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Extract facts from JSON files or directories: `audit_claims.py extract-facts eval_urfd.json optuna.json --out outputs/paper2-facts.json`
-- Check `.tex` numbers and placeholders (default `--tolerance 0.05` pp, role-filtered; add `--include-bounds` to allow standalone spread/CI matches): `audit_claims.py check-tex papers/paper2/main.tex --facts outputs/paper2-facts.json`
-- Verify removed/added strings on disk: `audit_claims.py verify-edits papers/paper2/main.tex --absent "[CITATION NEEDED]" --present "98.57"`
+Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scripts/audit_claims.py` relative to this skill directory):
+- Extract facts from JSON files or directories: `scripts/audit_claims.py extract-facts eval_bench_a.json hpo_results.json --out outputs/<slug>-facts.json`
+- Check `.tex` numbers and placeholders (default `--tolerance 0.05` pp, role-filtered; add `--include-bounds` to allow standalone spread/CI matches): `scripts/audit_claims.py check-tex papers/<slug>/main.tex --facts outputs/<slug>-facts.json`
+- Verify removed/added strings on disk: `scripts/audit_claims.py verify-edits papers/<slug>/main.tex --absent "[CITATION NEEDED]" --present "98.57"`
 
 ## Definition of Done
 

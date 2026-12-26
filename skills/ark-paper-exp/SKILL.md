@@ -1,5 +1,5 @@
 ---
-name: paper-exp
+name: ark-paper-exp
 description: >-
   Map paper claims to controlled experiments, enforce local GPU or Docker
   replication guardrails, compute confidence intervals and significance tests,
@@ -11,7 +11,7 @@ when_to_use: >-
   computing statistical CIs/tests, or writing experiment log bridges.
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
-  author: GAS_project
+  author: dangtrannam
   version: "1.2.0"
 ---
 
@@ -21,8 +21,8 @@ Connect every paper claim to a controlled experiment, enforce leakage-free execu
 
 ## Activation Boundary
 
-- Use `paper-exp` when mapping claims to experiments, gating local GPU or Docker runs, computing Wilson CIs / McNemar / multi-seed statistics, or updating `outputs/.drafts/<slug>-experiment-log.md`.
-- Hand off citation sweeps to `paper-lit`, claim-to-`.tex` reconciliation to `paper-audit`, and manuscript writing to `paper-draft`.
+- Use `ark-paper-exp` when mapping claims to experiments, gating local GPU or Docker runs, computing Wilson CIs / McNemar / multi-seed statistics, or updating `outputs/.drafts/<slug>-experiment-log.md`.
+- Hand off citation sweeps to `ark-paper-lit`, claim-to-`.tex` reconciliation to `ark-paper-audit`, and manuscript writing to `ark-paper-draft`.
 
 ## Workflow
 
@@ -35,16 +35,16 @@ Connect every paper claim to a controlled experiment, enforce leakage-free execu
    - Record full benchmark hardware/runtime metadata (CPU/GPU SKU, RAM, OS, precision, single-thread `intra_op=1` alongside default multi-thread execution), include end-to-end feature-extraction latency alongside isolated classifier latency, and verify OS background power/QoS throttling (such as Windows EcoQoS or CPU governor scaling in headless subprocesses) is disabled or accounted for.
    - Record negative or failed ablations honestly alongside winning configurations.
 4. **Compute uncertainty and significance via `[compute_stats.py](./scripts/compute_stats.py)`.** Never estimate confidence intervals or p-values manually. Apply step-down Holm-Bonferroni adjustment across multi-pair hypothesis families, and report `median` and `IQR` alongside `mean ± SD` when seed distributions are skewed by outliers.
-5. **Write the `outputs/.drafts/<slug>-experiment-log.md` bridge.** Summarize verified metrics, artifact paths, figure inventory, negative results, and open questions using [experiment-log-template.md](./references/experiment-log-template.md) before handing off to `paper-draft`.
+5. **Write the `outputs/.drafts/<slug>-experiment-log.md` bridge.** Summarize verified metrics, artifact paths, figure inventory, negative results, and open questions using [experiment-log-template.md](./references/experiment-log-template.md) before handing off to `ark-paper-draft`.
 
 ## Script Usage (`compute_stats.py`)
 
-Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Single Wilson interval: `compute_stats.py wilson 69 70 --confidence 0.95`
-- Evaluation JSONs to CIs and `booktabs` LaTeX rows: `compute_stats.py from-eval eval_urfd.json eval_le2i.json --latex`
-- Exact two-sided McNemar test from discordant counts `(b, c)`: `compute_stats.py mcnemar 12 1`
-- Multi-seed mean, SD, median, IQR, SEM, and 95% Student-t CI: `compute_stats.py multi-seed 94.1 94.8 93.9`
-- Step-down Holm-Bonferroni p-value adjustment: `compute_stats.py holm M0_vs_M4=0.0107 TCN_vs_M4=0.0051 --alpha 0.05`
+Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scripts/compute_stats.py` relative to this skill directory):
+- Single Wilson interval: `scripts/compute_stats.py wilson 69 70 --confidence 0.95`
+- Evaluation JSONs to CIs and `booktabs` LaTeX rows: `scripts/compute_stats.py from-eval eval_bench_a.json eval_bench_b.json --latex`
+- Exact two-sided McNemar test from discordant counts `(b, c)`: `scripts/compute_stats.py mcnemar 12 1`
+- Multi-seed mean, SD, median, IQR, SEM, and 95% Student-t CI: `scripts/compute_stats.py multi-seed 94.1 94.8 93.9`
+- Step-down Holm-Bonferroni p-value adjustment: `scripts/compute_stats.py holm M0_vs_M4=0.0107 TCN_vs_M4=0.0051 --alpha 0.05`
 - Importable Python helpers: `wilson_interval(k, n, confidence=0.95)`, `mcnemar_exact(b, c)`, `multi_seed_stats(values)`, `holm_bonferroni(p_values, alpha=0.05)`, `parse_eval_json(data, source_name="", confidence=0.95)`
 
 ## Definition of Done

@@ -1,13 +1,13 @@
 # Experiment Log & Replication Templates
 
-Use these templates inside `paper-exp` to bridge raw experiments and paper drafting.
+Use these templates inside `ark-paper-exp` to bridge raw experiments and paper drafting.
 
 ## 1. Claims-to-Experiments Table
 
 | Claim | Experiment / Ablation | Reviewer Objection Neutralized | Artifact Path | Status |
 |---|---|---|---|---|
-| Learned detector beats rule baseline at equal budget | V1-rule vs V2-STGCN head-to-head | "Why replace rules?" | `evaluation_urfd_*.json` | `verified` |
-| Gains are not frame leakage | Random split vs subject-independent split | "98%+ smells like leakage" | `outputs/leakage_ablation.json` | `pending` |
+| Learned model beats heuristic baseline at equal budget | Heuristic vs. learned model head-to-head | "Why replace simple rules?" | `outputs/eval_bench_a.json` | `verified` |
+| Gains are not split leakage | Random split vs. group-disjoint split | "Near-ceiling accuracy smells like leakage" | `outputs/leakage_ablation.json` | `pending` |
 
 ## 2. `outputs/.drafts/<slug>-experiment-log.md` Bridge Template
 
@@ -19,7 +19,7 @@ Use these templates inside `paper-exp` to bridge raw experiments and paper draft
 
 ## Hardware & Environment
 - **CPU / GPU SKU & VRAM:** e.g., Intel Core i7, NVIDIA RTX 4070 Ti SUPER (16 GB VRAM)
-- **RAM & OS:** e.g., 32 GiB RAM, Windows 11 Pro / Ubuntu 24.04
+- **RAM & OS:** e.g., 32 GiB RAM, Windows 11 / Ubuntu 24.04
 - **Runtime & Precision:** e.g., `uv` Python 3.12, Docker image digest, ONNX Runtime CPU FP32, thread configuration (`intra/inter_op_num_threads`)
 
 ## Experiments Run

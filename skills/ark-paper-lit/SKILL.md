@@ -1,5 +1,5 @@
 ---
-name: paper-lit
+name: ark-paper-lit
 description: >-
   Run saturated academic literature reviews, fetch and validate programmatic
   BibTeX entries, log provenance sidecars, and build competitor comparison
@@ -11,7 +11,7 @@ when_to_use: >-
   building a competitor comparison matrix.
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
-  author: GAS_project
+  author: dangtrannam
   version: "1.2.0"
 ---
 
@@ -21,8 +21,8 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 
 ## Activation Boundary
 
-- Use `paper-lit` for prior-art sweeps, saturation checks, BibTeX generation/validation, head-to-head competitor comparison matrices, and `.provenance.md` sidecars.
-- Hand off experimental design and statistical runs to `paper-exp`, claim-to-code auditing to `paper-audit`, and LaTeX prose drafting to `paper-draft`.
+- Use `ark-paper-lit` for prior-art sweeps, saturation checks, BibTeX generation/validation, head-to-head competitor comparison matrices, and `.provenance.md` sidecars.
+- Hand off experimental design and statistical runs to `ark-paper-exp`, claim-to-code auditing to `ark-paper-audit`, and LaTeX prose drafting to `ark-paper-draft`.
 
 ## Workflow
 
@@ -41,17 +41,17 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 4. **Synthesize matrix and provenance.** Build the competitor comparison matrix and `outputs/<slug>.provenance.md` using [provenance-and-matrix-template.md](./references/provenance-and-matrix-template.md).
 5. **Validate `.bib` statically.** Run:
    ```bash
-   uv run python .agents/plugins/research-kit/skills/paper-lit/scripts/fetch_bib.py check-bib <refs.bib>
+   python scripts/fetch_bib.py check-bib <refs.bib>
    ```
 
 ## Script Usage (`fetch_bib.py`)
 
-Pure Python 3 standard library; runs on Windows, macOS, and Linux (`uv run python ...`):
-- Search arXiv (words AND-joined; quote phrases): `fetch_bib.py arxiv "\"fall detection\" ST-GCN" --max 10 --sort date`
-- Search arXiv with boolean syntax: `fetch_bib.py arxiv --raw-query 'all:"fall detection" AND (all:"ST-GCN" OR all:"cross-dataset")' --delay 3.5`
-- Fetch version-pinned arXiv BibTeX: `fetch_bib.py arxiv-bib 2503.06938v1 2506.17332v1`
-- Fetch BibTeX for one or more DOIs (CrossRef primary with retraction/`update-to` warnings, content-negotiation fallback): `fetch_bib.py doi 10.1109/ACCESS.2021.3058219 --delay 0.5`
-- Validate `.bib` file offline: `fetch_bib.py check-bib papers/<slug>/references.bib`
+Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scripts/fetch_bib.py` relative to this skill directory):
+- Search arXiv (words AND-joined; quote phrases): `scripts/fetch_bib.py arxiv "\"graph neural network\" benchmark" --max 10 --sort date`
+- Search arXiv with boolean syntax: `scripts/fetch_bib.py arxiv --raw-query 'all:"graph neural network" AND (all:"benchmark" OR all:"cross-dataset")' --delay 3.5`
+- Fetch version-pinned arXiv BibTeX: `scripts/fetch_bib.py arxiv-bib 2503.06938v1 2506.17332v1`
+- Fetch BibTeX for one or more DOIs (CrossRef primary with retraction/`update-to` warnings, content-negotiation fallback): `scripts/fetch_bib.py doi 10.1109/ACCESS.2021.3058219 --delay 0.5`
+- Validate `.bib` file offline: `scripts/fetch_bib.py check-bib papers/<slug>/references.bib`
 
 ## Definition of Done
 

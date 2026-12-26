@@ -1,28 +1,28 @@
 # IEEEtran Drafting & Quality Checklist
 
 ## 1. Five-Sentence Abstract Formula
-1. **Achievement:** State the core result cleanly ("We show that a subject-independent MediaPipe-to-ST-GCN protocol...").
-2. **Hardness & Motivation:** Why existing approaches fail (single-dataset bias, rule brittleness, or GPU-heavy un-deployability).
+1. **Achievement:** State the core result cleanly ("We show that a group-disjoint evaluation and lightweight inference protocol...").
+2. **Hardness & Motivation:** Why existing approaches fail (single-dataset bias, heuristic brittleness, or hardware-heavy un-deployability).
 3. **Method Summary:** Key pipeline stages with searchable technical terms.
-4. **Evidence Scope:** Datasets, baselines, ablations, error taxonomy, and edge latency checks.
+4. **Evidence Scope:** Datasets, baselines, ablations, error taxonomy, and runtime latency checks.
 5. **Headline Number:** Concrete delta over the named baseline (e.g., recall/precision gain at matching CPU deployment budget).
 
 ## 2. IEEEtran Applied-Systems Section Blueprint
 1. **Introduction** (1-1.5 pp max) — problem stakes, baseline limitation, thesis, 3 crisp bulleted contributions.
 2. **Related Work** — grouped by methodology (not paper-by-paper); end with the verified gap table/summary.
-3. **Method** — skeleton extraction, ST-GCN config, **series-based leakage-prevention split protocol + pseudocode**, sampling/augmentation, Optuna HPO, ONNX export.
-4. **Experimental Setup** — all datasets (explicit video/subject counts), hardware, per-video evaluation protocol, Wilson CIs.
-5. **Results** — main cross-dataset table (`booktabs`), named baseline head-to-head, all ablations (including negative arms), measured ONNX size/latency.
-6. **Error Analysis** — root-cause breakdown + FN/FP montages; honest edge-case discussion.
+3. **Method** — preprocessing/feature extraction, model architecture/config, **group-disjoint leakage-prevention split protocol + pseudocode**, sampling/augmentation, hyperparameter search, and deployment export.
+4. **Experimental Setup** — all datasets (explicit sample/group counts), hardware, evaluation protocol, confidence intervals.
+5. **Results** — main cross-dataset table (`booktabs`), named baseline head-to-head, all ablations (including negative arms), measured model size and latency.
+6. **Error Analysis** — root-cause breakdown + representative failure cases; honest edge-case discussion.
 7. **Discussion & Threats to Validity** — why generalization holds, integration notes, small-N and dataset-bias limits.
 8. **Conclusion & Future Work** — restate contribution (fresh wording), 2-3 concrete extensions.
 
-## 3. Follow-Up Paper Self-Overlap Guardrails (e.g., Paper 2 vs Paper 1)
-- [ ] Cite Paper 1 explicitly as prior work and named baseline.
-- [ ] Reuse **zero** verbatim prose, sentences, or copied paragraphs from Paper 1.
+## 3. Follow-Up Paper Self-Overlap Guardrails
+- [ ] Cite the prior paper explicitly as prior work and named baseline.
+- [ ] Reuse **zero** verbatim prose, sentences, or copied paragraphs from prior papers.
 - [ ] Run `audit_latex.py overlap <main.tex> --against <prior.tex> --ngram 7 --fail-on-error` before marking zero verbatim reuse verified.
-- [ ] Summarize the prior rule engine in at most one concise paragraph.
-- [ ] Keep Paper 1's architecture/SLM/Redis details out of scope (at most one integration sentence).
+- [ ] Summarize the prior system in at most one concise paragraph.
+- [ ] Keep out-of-scope infrastructure from prior work to at most one integration sentence.
 
 ## 4. LaTeX Quality Checklist (Verify After Every Pass)
 - [ ] Math `$` delimiters balanced; variables defined right after display equations (`where ...`).

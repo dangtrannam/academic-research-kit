@@ -1,5 +1,5 @@
 ---
-name: paper-draft
+name: ark-paper-draft
 description: >-
   Draft and revise academic paper sections in LaTeX using venue profiles,
   one-sentence contribution framing, two-pass refinement, and verified source
@@ -11,7 +11,7 @@ when_to_use: >-
   verified literature and experiment logs.
 compatibility: "Windows, macOS, Linux"
 metadata:
-  author: GAS_project
+  author: dangtrannam
   version: "1.2.0"
 ---
 
@@ -21,28 +21,28 @@ Turn verified literature, `outputs/.drafts/<slug>-experiment-log.md`, and extrac
 
 ## Activation Boundary
 
-- Use `paper-draft` to establish the manuscript template, draft sections from verified inputs, enforce self-overlap boundaries, and run two-pass prose refinement.
-- Hand off citation searches to `paper-lit`, new experiments or statistical calculations to `paper-exp`, fact reconciliation to `paper-audit`, and adversarial critique to `paper-review`.
+- Use `ark-paper-draft` to establish the manuscript template, draft sections from verified inputs, enforce self-overlap boundaries, and run two-pass prose refinement.
+- Hand off citation searches to `ark-paper-lit`, new experiments or statistical calculations to `ark-paper-exp`, fact reconciliation to `ark-paper-audit`, and adversarial critique to `ark-paper-review`.
 
 ## Workflow
 
-1. **Lock the venue profile and compile the base template.** Select a target profile from [venue-profiles.md](./references/venue-profiles.md) (default for applied health-CV systems: `IEEEtran-conf`, structured for easy journal extension). Copy the template directory into `papers/<slug>/` and verify it compiles cleanly before adding prose.
+1. **Lock the venue profile and compile the base template.** Select a target profile from [venue-profiles.md](./references/venue-profiles.md) (e.g., `IEEEtran-conf`, `IEEEtran-journal`, `Springer`, or `ML-conf`). Copy the template directory into `papers/<slug>/` and verify it compiles cleanly before adding prose.
 2. **Enforce context hygiene.** Draft strictly from pre-verified bridges:
    - `outputs/.drafts/<slug>-experiment-log.md` and `outputs/<slug>-facts.json` (never raw training logs or unverified memory)
-   - Verified `.bib` file (convert manual `\bibitem` blocks to `\bibliographystyle{IEEEtran}` + `\bibliography{references}`)
-   - Organized literature map and competitor comparison matrix from `paper-lit`
+   - Verified `.bib` file (convert manual `\bibitem` blocks to `\bibliographystyle{IEEEtran}` + `\bibliography{references}` for IEEE venues)
+   - Organized literature map and competitor comparison matrix from `ark-paper-lit`
    - Self-contained vector PDF or high-DPI figures
 3. **Establish the Narrative Core first.** Follow [ieee-drafting-checklist.md](./references/ieee-drafting-checklist.md):
    - Lock the one-sentence contribution (**What**, **Why**, **So What**).
    - Design Figure 1 (pipeline or teaser comparison) so the contribution is clear without body text.
    - Draft the 5-sentence abstract and keep Introduction concise so Method begins cleanly.
-   - Apply follow-up self-plagiarism guardrails when citing prior work such as Paper 1 ("Aegis Agent Framework").
+   - Apply follow-up self-plagiarism guardrails when extending or citing prior work.
 4. **Run two-pass refinement.**
    - **Pass 1 (Local):** Write each section and polish clarity, notation definitions, and `booktabs` tables immediately.
    - **Pass 2 (Global):** Read the assembled manuscript to eliminate cross-section redundancy, align terminology, downgrade any claim stronger than its evidence, and check page budget without shrinking fonts or margins.
-5. **Run automated gates and compile check before handoff.** Compile with the full BibTeX cycle (`pdflatex -> bibtex -> pdflatex -> pdflatex`), execute `paper-audit` (`audit_claims.py check-tex`) and `paper-review` (`audit_latex.py all --venue <profile> --max-pages <limit>`), visually inspect compiled figures and pages once, and resolve placeholders, broken refs, or layout overflows before declaring a draft ready.
+5. **Run automated gates and compile check before handoff.** Compile with the full BibTeX cycle (`pdflatex -> bibtex -> pdflatex -> pdflatex`), execute `ark-paper-audit` (`audit_claims.py check-tex`) and `ark-paper-review` (`audit_latex.py all --venue <profile> --max-pages <limit>`), visually inspect compiled figures and pages once, and resolve placeholders, broken refs, or layout overflows before declaring a draft ready.
 
 ## Definition of Done
 
 - Target sections exist in `papers/<slug>/` with zero `[CITATION NEEDED]`, `TODO`, `TBD`, or `PLACEHOLDER` markers.
-- `paper-audit` confirms numbers match `outputs/<slug>-facts.json` and `paper-review` mechanical checks pass (or report any remaining LaTeX compiler unavailability honestly as `blocked`).
+- `ark-paper-audit` confirms numbers match `outputs/<slug>-facts.json` and `ark-paper-review` mechanical checks pass (or report any remaining LaTeX compiler unavailability honestly as `blocked`).

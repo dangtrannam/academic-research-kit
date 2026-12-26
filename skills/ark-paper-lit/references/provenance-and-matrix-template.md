@@ -1,6 +1,6 @@
 # Provenance Sidecar & Competitor Matrix Templates
 
-Use these templates when recording literature coverage and head-to-head paper comparisons in `paper-lit`.
+Use these templates when recording literature coverage and head-to-head paper comparisons in `ark-paper-lit`.
 
 ## 1. Provenance Sidecar (`outputs/<slug>.provenance.md`)
 
@@ -15,7 +15,7 @@ Use these templates when recording literature coverage and head-to-head paper co
 ## Queries Executed
 | Round | Source | Query / Parameters | Hits | New Accepted | Status / Rate-Limit Notes |
 |---|---|---|---|---|---|
-| 1 | arXiv REST | `all:ST-GCN+fall+detection` | 10 | 4 | verified |
+| 1 | arXiv REST | `all:"graph neural network" AND all:benchmark` | 10 | 4 | verified |
 | 2 | Semantic Scholar | citations of ... | 0 | 0 | blocked (HTTP 429) |
 
 ## Source Accounting
@@ -33,9 +33,9 @@ State honestly whether the target research gap is `verified` across saturated ro
 ```markdown
 # Competitor Source Comparison: <Topic>
 
-| Paper / Method | Year & Venue | Skeleton / Input | Datasets Evaluated | Protocol (Subject-Indep? Cross-Dataset?) | Reported Metrics | Deployment / Hardware | Caveats & Confidence |
+| Paper / Method | Year & Venue | Input / Representation | Datasets Evaluated | Protocol (Group-Disjoint? Cross-Dataset?) | Reported Metrics | Deployment / Hardware | Caveats & Confidence |
 |---|---|---|---|---|---|---|---|
-| Prior Baseline (Paper 1) | 2025 IEEE Conf | MediaPipe 33-kpt + rules | URFD (70) | Per-video (within-set) | 82.86% Acc, 90% Rec, 75% Prec | CPU ONNX-free rules | `verified` (own prior work) |
+| Prior Baseline | 2025 Conf | Feature vector + heuristic | Benchmark A (N=70) | Per-sample (within-set) | 82.86% Acc, 90% Rec, 75% Prec | CPU-only | `verified` (own prior work) |
 | Competitor A | ... | ... | ... | ... | ... | ... | `verified` / `unverified` |
 ```
 

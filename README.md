@@ -1,62 +1,92 @@
-# research-kit
+# academic-research-kit
 
-An in-repo Antigravity plugin bundling a structured, artifact-verified research paper workflow for `GAS_project` (designed for Paper 2 on ST-GCN fall detection and reusable across future papers).
+An artifact-verified academic paper production plugin for AI coding agents (Antigravity and Claude Code). It enforces provenance-backed literature search, leakage-free experiment logging, deterministic claim-to-JSON auditing, venue-aware LaTeX drafting, and an adversarial multi-reviewer firewall—powered by four zero-dependency Python 3 standard-library CLI scripts.
 
-## Structure
+## Repository Structure
 
 ```text
-.agents/plugins/research-kit/
-├── plugin.json
-├── README.md
+academic-research-kit/
+├── plugin.json                     # Antigravity plugin manifest
+├── .claude-plugin/plugin.json      # Claude Code plugin manifest
 ├── rules/
-│   └── AGENTS.md
+│   └── AGENTS.md                   # Cross-skill invariants (provenance, traceability, venue separation)
 └── skills/
-    ├── paper-router/
-    ├── paper-lit/       (+ scripts/fetch_bib.py)
-    ├── paper-exp/       (+ scripts/compute_stats.py)
-    ├── paper-audit/     (+ scripts/audit_claims.py)
-    ├── paper-draft/     (+ references/venue-profiles.md, ieee-drafting-checklist.md)
-    └── paper-review/    (+ scripts/audit_latex.py)
+    ├── ark-paper-router/           # Stage classifier and artifact handoff
+    ├── ark-paper-lit/              # Saturated lit search + scripts/fetch_bib.py
+    ├── ark-paper-exp/              # Experiment contracts + scripts/compute_stats.py
+    ├── ark-paper-audit/            # Fact extraction & reconciliation + scripts/audit_claims.py
+    ├── ark-paper-draft/            # Venue-profiled LaTeX drafting + checklists
+    └── ark-paper-review/           # Mechanical LaTeX audit + scripts/audit_latex.py + reviewer firewall
 ```
 
 ## Workflow Chain
 
 ```text
-paper-router -> paper-lit -> paper-exp (+ extract-facts) -> paper-draft -> paper-audit -> paper-review
-                                 ^                                             ^                |
-                                 └─────────────────────────────────────────────┴── iterate ─────┘
+ark-paper-router -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
+                                          ^                                                      ^                   |
+                                          └──────────────────────────────────────────────────────┴──── iterate ──────┘
 ```
 
-1. **`paper-router`** — Classifies the current paper stage and hands off to the owning skill with active artifacts and `<slug>`.
-2. **`paper-lit`** — Saturated literature search, programmatic BibTeX fetching/validation, competitor comparison matrix, and `.provenance.md` sidecar.
-3. **`paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed stats, and `outputs/.drafts/<slug>-experiment-log.md`.
-4. **`paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
-5. **`paper-audit`** — Deterministic extraction of ground-truth facts from JSON artifacts (feeding `paper-draft`), reconciliation against `.tex` claims, and post-edit verification.
-6. **`paper-review`** — Venue-aware mechanical LaTeX scan plus 3-reviewer + Area Chair adversarial firewall separating blocked checks from genuine weaknesses.
+1. **`ark-paper-router`** — Classifies the current paper stage and hands off to the single owning skill with active artifacts and `<slug>`.
+2. **`ark-paper-lit`** — Saturated literature search, programmatic arXiv/CrossRef/DOI BibTeX fetching and retraction checks, competitor comparison matrix, and `.provenance.md` sidecar.
+3. **`ark-paper-exp`** — Claims-to-experiments contract, local GPU/Docker replication guardrails, Wilson CIs / McNemar / multi-seed / Holm-Bonferroni stats, and `outputs/.drafts/<slug>-experiment-log.md`.
+4. **`ark-paper-draft`** — Narrative-first LaTeX drafting under pluggable venue profiles (`IEEEtran-conf`, `IEEEtran-journal`, `Springer`, `ML-conf`).
+5. **`ark-paper-audit`** — Deterministic extraction of role-tagged ground-truth facts from JSON artifacts (feeding `ark-paper-draft`), reconciliation against `.tex` claims, and post-edit verification on disk.
+6. **`ark-paper-review`** — Venue-aware mechanical LaTeX scan (citations, syntax, overfull boxes, page limits, post-`\maketitle` n-gram self-overlap) plus a 3-reviewer + Area Chair adversarial firewall.
 
-## Paper 2 Quick Commands
+## Installation
 
-Run from the repository root (`D:\FSB_Final_Capstone_Project\GAS_project`):
+### As a Git Submodule (Antigravity / In-Repo Plugin)
 
-- **Fetch arXiv BibTeX or validate a `.bib` file (`paper-lit`):**
-  ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-lit/scripts/fetch_bib.py arxiv-bib 2503.06938v1
-  uv run python .agents/plugins/research-kit/skills/paper-lit/scripts/fetch_bib.py check-bib thesis_report/Aegis_thesis_report/References/references.bib
+```bash
+git submodule add https://github.com/dangtrannam/academic-research-kit.git .agents/plugins/academic-research-kit
+```
+
+### Claude Code Plugin
+
+Install directly from GitHub or add as a local plugin directory:
+
+```bash
+claude --plugin-dir /path/to/academic-research-kit
+```
+
+## Quick Commands
+
+All four scripts require only **Python 3.10+** (pure standard library, tested on Linux, macOS, and Windows). Run them from your project root (adjusting `<plugin-dir>` to where this repo is installed, e.g., `.agents/plugins/academic-research-kit`):
+
+- **Fetch arXiv/DOI BibTeX or validate a `.bib` file (`ark-paper-lit`):**
+  ```bash
+  python <plugin-dir>/skills/ark-paper-lit/scripts/fetch_bib.py arxiv-bib 2503.06938v1
+  python <plugin-dir>/skills/ark-paper-lit/scripts/fetch_bib.py doi 10.1109/ACCESS.2021.3058219
+  python <plugin-dir>/skills/ark-paper-lit/scripts/fetch_bib.py check-bib papers/<slug>/references.bib
   ```
 
-- **Compute 95% Wilson CIs, multi-seed median/IQR, Holm-Bonferroni p-values, and LaTeX rows (`paper-exp`):**
-  ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-exp/scripts/compute_stats.py from-eval fall-detection-training/evaluation_urfd_20251025_005451.json fall-detection-training/evaluation_GMDCSA24_20251025_011227.json fall-detection-training/evaluation_le2i_20251025_013051.json --latex
-  uv run python .agents/plugins/research-kit/skills/paper-exp/scripts/compute_stats.py holm M0_vs_M4=0.0107 TCN_vs_M4=0.0051
+- **Compute 95% Wilson CIs, exact McNemar tests, multi-seed median/IQR, and Holm-Bonferroni p-values (`ark-paper-exp`):**
+  ```bash
+  python <plugin-dir>/skills/ark-paper-exp/scripts/compute_stats.py wilson 69 70 --confidence 0.95
+  python <plugin-dir>/skills/ark-paper-exp/scripts/compute_stats.py from-eval eval_bench_a.json eval_bench_b.json --latex
+  python <plugin-dir>/skills/ark-paper-exp/scripts/compute_stats.py holm M0_vs_M4=0.0107 TCN_vs_M4=0.0051
   ```
 
-- **Extract role-tagged facts and reconcile `.tex` numbers (`paper-audit`):**
-  ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py extract-facts outputs/paper2-v2-results --out outputs/paper2-stgcn-fall-facts.json
-  uv run python .agents/plugins/research-kit/skills/paper-audit/scripts/audit_claims.py check-tex papers/paper2-stgcn-fall/main.tex --facts outputs/paper2-stgcn-fall-facts.json
+- **Extract role-tagged facts and reconcile `.tex` numbers (`ark-paper-audit`):**
+  ```bash
+  python <plugin-dir>/skills/ark-paper-audit/scripts/audit_claims.py extract-facts outputs/results --out outputs/<slug>-facts.json
+  python <plugin-dir>/skills/ark-paper-audit/scripts/audit_claims.py check-tex papers/<slug>/main.tex --facts outputs/<slug>-facts.json
   ```
 
-- **Audit an IEEEtran manuscript and check n-gram self-overlap (`paper-review`):**
-  ```powershell
-  uv run python .agents/plugins/research-kit/skills/paper-review/scripts/audit_latex.py all papers/paper2-stgcn-fall/main.tex --venue ieee --max-pages 8 --against thesis_report/IEEE_template/conference_101719.tex --fail-on-error
+- **Audit a LaTeX manuscript and check n-gram self-overlap (`ark-paper-review`):**
+  ```bash
+  python <plugin-dir>/skills/ark-paper-review/scripts/audit_latex.py all papers/<slug>/main.tex --venue ieee --max-pages 8 --against papers/<prior-slug>/main.tex --fail-on-error
   ```
+
+## Running Tests
+
+```bash
+for dir in skills/ark-paper-*/scripts/tests; do
+  python -m unittest discover -s "$dir" -v
+done
+```
+
+## License
+
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) — free for personal, academic, educational, and non-commercial use. Commercial use is not permitted without a separate license from the author.

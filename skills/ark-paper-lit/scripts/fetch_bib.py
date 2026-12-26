@@ -20,7 +20,7 @@ ATOM_NS = {
     "arxiv": "http://arxiv.org/schemas/atom",
     "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
 }
-USER_AGENT = "ResearchKit/1.0 (GAS_project; mailto:maintainers@example.invalid)"
+USER_AGENT = "AcademicResearchKit/1.2 (https://github.com/dangtrannam/academic-research-kit)"
 PLACEHOLDER_KEY_RE = re.compile(r"(?:PLACEHOLDER|TODO|TBD|VERIFY)", re.IGNORECASE)
 WITHDRAWN_SUMMARY_RE = re.compile(r"\b(?:withdrawn|retracted)\b", re.IGNORECASE)
 WITHDRAWN_COMMENT_RE = re.compile(r"\b(?:withdrawn|retracted|misleading\s+results?)\b", re.IGNORECASE)
@@ -615,7 +615,7 @@ def build_parser():
     p_arxiv.add_argument(
         "--raw-query",
         default="",
-        help='Explicit boolean arXiv search_query, e.g. all:"fall detection" AND all:"ST-GCN"',
+        help='Explicit boolean arXiv search_query, e.g. all:"graph neural network" AND all:"benchmark"',
     )
     p_arxiv.add_argument("--author", help="Author filter")
     p_arxiv.add_argument("--category", help="arXiv category (e.g. cs.CV)")

@@ -7,14 +7,14 @@ Save audit outputs to `outputs/<slug>-audit.md`.
 
 - **Date:** YYYY-MM-DD
 - **Manuscript / Draft:** `<path/to/main.tex>`
-- **Codebase / Submodule:** `<path or repo>`
+- **Codebase / Repository:** `<path or repo>`
 - **Artifacts Inspected:** `<list of JSON / script paths>`
 - **Overall Status:** VERIFIED | VERIFIED WITH NOTES | BLOCKED
 
 ## Claim-to-Artifact Reconciliation
 | Claim / Metric | Manuscript Location | Manuscript Value | Ground-Truth Artifact & Key | Artifact Value | Status |
 |---|---|---|---|---|---|
-| URFD Accuracy | Table 1 | 98.57% | `evaluation_urfd_*.json` (`overall.accuracy`) | 0.985714 | `verified` |
+| Benchmark A Accuracy | Table 1 | 98.57% | `eval_bench_a.json` (`overall.accuracy`) | 0.985714 | `verified` |
 | Random-split ablation | Section V-B | TBD | missing | -- | `blocked` |
 
 ## Code-vs-Prose Fidelity
