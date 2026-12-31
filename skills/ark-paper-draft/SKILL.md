@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux"
 metadata:
   author: dangtrannam
-  version: "1.2.0"
+  version: "1.4.0"
 ---
 
 # Paper Drafting
@@ -40,7 +40,7 @@ Turn verified literature, `outputs/.drafts/<slug>-experiment-log.md`, and extrac
 4. **Run two-pass refinement.**
    - **Pass 1 (Local):** Write each section and polish clarity, notation definitions, and `booktabs` tables immediately.
    - **Pass 2 (Global):** Read the assembled manuscript to eliminate cross-section redundancy, align terminology, downgrade any claim stronger than its evidence, and check page budget without shrinking fonts or margins.
-5. **Run automated gates and compile check before handoff.** Compile with the full BibTeX cycle (`pdflatex -> bibtex -> pdflatex -> pdflatex`), execute `ark-paper-audit` (`audit_claims.py check-tex`) and `ark-paper-review` (`audit_latex.py all --venue <profile> --max-pages <limit>`), visually inspect compiled figures and pages once, and resolve placeholders, broken refs, or layout overflows before declaring a draft ready.
+5. **Run automated gates, tri-modal figure critique, and compile check before handoff.** Compile with the full BibTeX cycle (`pdflatex -> bibtex -> pdflatex -> pdflatex`), execute `ark-paper-audit` (`audit_claims.py verify-hashes` + `check-tex`) and `ark-paper-review` (`audit_latex.py all --venue <profile> --max-pages <limit>`), run the Tri-Modal Figure Audit in [ieee-drafting-checklist.md](./references/ieee-drafting-checklist.md) (numerical match vs. `facts.json`, text/legend/caption fidelity, and 300 DPI / column-width visual quality), and resolve all placeholders, broken refs, missing assets, or layout overflows.
 
 ## Definition of Done
 

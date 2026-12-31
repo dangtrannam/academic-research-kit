@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Programmatic paper search, BibTeX retrieval, and offline .bib validation.
+"""Programmatic paper search, BibTeX retrieval, offline .bib validation, and live citation verification.
 
 Pure Python 3 standard library (Windows, macOS, Linux).
 """
 import argparse
+import difflib
 import json
+import os
 import re
 import shlex
 import sys
@@ -20,11 +22,20 @@ ATOM_NS = {
     "arxiv": "http://arxiv.org/schemas/atom",
     "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
 }
-USER_AGENT = "AcademicResearchKit/1.2 (https://github.com/dangtrannam/academic-research-kit)"
+USER_AGENT = "AcademicResearchKit/1.4 (https://github.com/dangtrannam/academic-research-kit)"
 PLACEHOLDER_KEY_RE = re.compile(r"(?:PLACEHOLDER|TODO|TBD|VERIFY)", re.IGNORECASE)
 WITHDRAWN_SUMMARY_RE = re.compile(r"\b(?:withdrawn|retracted)\b", re.IGNORECASE)
 WITHDRAWN_COMMENT_RE = re.compile(r"\b(?:withdrawn|retracted|misleading\s+results?)\b", re.IGNORECASE)
-SKIP_ENTRY_TYPES = {"comment", "string", "preamble"}
+ARXIV_FIELD_ID_RE = re.compile(
+    r"(?:arxiv(?:\.org/(?:abs|pdf)/|:)\s*|10\.48550/arxiv\.)([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)",
+    re.IGNORECASE,
+)
+BARE_ARXIV_ID_RE = re.compile(
+    r"^([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+(?:\.[A-Z]{2})?/[0-9]{7}(?:v\d+)?)$",
+    re.IGNORECASE,
+)
+DOI_URL_RE = re.compile(r"doi\.org/(10\.\d{4,9}/[^\s}]+)", re.IGNORECASE)
+SKIP_ENTRY_TYPES = {"comment", "string", "preamble", "control", "xdata", "ieeetranbstctl"}
 REQUIRED_FIELDS = ("title", "year")
 
 
@@ -131,11 +142,22 @@ def entry_to_bibtex(entry):
     return "\n".join(lines)
 
 
+def _extract_crossref_title_and_year(message):
+    title_list = message.get("title") or [""]
+    title = re.sub(r"\s+", " ", str(title_list[0]).strip())
+    year = ""
+    for date_key in ("published-print", "published-online", "issued", "created"):
+        parts = (message.get(date_key) or {}).get("date-parts") or []
+        if parts and parts[0]:
+            year = str(parts[0][0])
+            break
+    return title, year
+
+
 def crossref_to_bibtex(message):
     """Convert a CrossRef /works/<doi> JSON 'message' dict into BibTeX."""
     doi = message.get("DOI", "")
-    title_list = message.get("title") or [""]
-    title = re.sub(r"\s+", " ", str(title_list[0]).strip())
+    title, year = _extract_crossref_title_and_year(message)
     authors_raw = message.get("author") or []
     author_names = []
     for a in authors_raw:
@@ -147,13 +169,6 @@ def crossref_to_bibtex(message):
             author_names.append(family or given)
     if not author_names:
         author_names = ["Unknown"]
-
-    year = ""
-    for date_key in ("published-print", "published-online", "issued", "created"):
-        parts = (message.get(date_key) or {}).get("date-parts") or []
-        if parts and parts[0]:
-            year = str(parts[0][0])
-            break
 
     first_surname = _clean_cite_token(author_names[0].split()[-1]) or "Unknown"
     doi_token = _clean_cite_token(doi.split("/")[-1])[:16] or "doi"
@@ -400,6 +415,442 @@ def build_arxiv_search_query(query="", author="", category="", raw_query=""):
     return " AND ".join(parts)
 
 
+def _parse_bib_field_values(body):
+    """Extract lowercase field -> string value dictionary from a BibTeX entry body."""
+    values = {}
+    i, n = 0, len(body)
+    while i < n:
+        while i < n and body[i] in " \t\r\n,":
+            i += 1
+        if i >= n:
+            break
+        m = re.match(r"([A-Za-z][A-Za-z0-9_-]*)\s*=\s*", body[i:])
+        if not m:
+            next_comma = body.find(",", i)
+            if next_comma == -1:
+                break
+            i = next_comma + 1
+            continue
+        field_name = m.group(1).lower()
+        i += m.end()
+        if i >= n:
+            break
+        if body[i] == "{":
+            depth = 1
+            start = i + 1
+            i += 1
+            escaped = False
+            while i < n and depth > 0:
+                ch = body[i]
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                i += 1
+            raw_val = body[start : i - 1 if depth == 0 else i]
+        elif body[i] == '"':
+            start = i + 1
+            i += 1
+            depth = 0
+            escaped = False
+            while i < n:
+                ch = body[i]
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}" and depth > 0:
+                    depth -= 1
+                elif ch == '"' and depth == 0:
+                    i += 1
+                    break
+                i += 1
+            raw_val = body[start : i - 1]
+        else:
+            start = i
+            while i < n and body[i] not in ",\r\n":
+                i += 1
+            raw_val = body[start:i]
+        values[field_name] = re.sub(r"\s+", " ", raw_val).strip()
+    return values
+
+
+def normalize_title_for_match(text):
+    """Strip LaTeX accents/commands/braces, lowercase, and collapse punctuation."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"\\['\"^~=.uvHckbd]\{?([A-Za-z])\}?", r"\1", str(text))
+    cleaned = re.sub(r"\\[a-zA-Z@]+\*?", " ", cleaned)
+    cleaned = cleaned.replace("{", "").replace("}", "").replace("$", " ")
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def title_similarity(title_a, title_b):
+    """Compute blended SequenceMatcher + token Jaccard similarity on LaTeX-normalized titles."""
+    na = normalize_title_for_match(title_a)
+    nb = normalize_title_for_match(title_b)
+    if not na or not nb:
+        return 0.0
+    seq = difflib.SequenceMatcher(None, na, nb).ratio()
+    ta, tb = set(na.split()), set(nb.split())
+    jaccard = (len(ta & tb) / len(ta | tb)) if (ta and tb) else 0.0
+    return round(0.5 * seq + 0.5 * jaccard, 4)
+
+
+def _extract_arxiv_id_from_fields(fields):
+    eprint = (fields.get("eprint") or "").strip()
+    if eprint:
+        clean_ep = re.sub(r"^arxiv:\s*", "", eprint, flags=re.IGNORECASE).strip()
+        if BARE_ARXIV_ID_RE.match(clean_ep):
+            return clean_ep
+    for fname in ("eprint", "arxivid", "url", "note", "journal", "howpublished", "doi"):
+        val = fields.get(fname) or ""
+        m = ARXIV_FIELD_ID_RE.search(val)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _extract_doi_from_fields(fields):
+    doi = (fields.get("doi") or "").strip()
+    if doi:
+        doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE).strip()
+        if not doi.lower().startswith("10.48550/arxiv."):
+            return doi
+    url = (fields.get("url") or "").strip()
+    m = DOI_URL_RE.search(url)
+    if m:
+        cand = m.group(1).rstrip(".,;)")
+        if not cand.lower().startswith("10.48550/arxiv."):
+            return cand
+    return ""
+
+
+def _verify_via_arxiv_id(arxiv_id, delay=0.0):
+    if delay > 0:
+        time.sleep(delay)
+    url = f"https://export.arxiv.org/api/query?id_list={urllib.parse.quote(arxiv_id)}"
+    try:
+        data = _http_get(url)
+        parsed = parse_arxiv_atom(data)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 404):
+            return {"reachable": True, "found": False, "error": f"arXiv HTTP {exc.code}"}
+        return {"reachable": False, "found": False, "error": f"arXiv HTTP {exc.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError) as exc:
+        return {"reachable": False, "found": False, "error": f"arXiv error: {exc}"}
+
+    entries = parsed.get("entries") or []
+    if not entries:
+        return {"reachable": True, "found": False, "error": "No arXiv entry for ID"}
+    first = entries[0]
+    alerts = []
+    if first.get("withdrawn"):
+        alerts.append("arXiv notice indicates paper is withdrawn or retracted")
+    year_val = int(first["year"]) if str(first.get("year") or "").isdigit() else None
+    return {
+        "reachable": True,
+        "found": True,
+        "method": "arxiv_id",
+        "title": first.get("title", ""),
+        "year": year_val,
+        "alerts": alerts,
+    }
+
+
+def _verify_via_crossref_doi(doi, delay=0.0):
+    if delay > 0:
+        time.sleep(delay)
+    cr_url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/')}"
+    try:
+        raw = _http_get(cr_url)
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        message = payload["message"]
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"reachable": True, "found": False, "error": "CrossRef DOI 404 not found"}
+        return {"reachable": False, "found": False, "error": f"CrossRef HTTP {exc.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError, json.JSONDecodeError) as exc:
+        return {"reachable": False, "found": False, "error": f"CrossRef error: {exc}"}
+
+    title, year_str = _extract_crossref_title_and_year(message)
+    year_val = int(year_str) if year_str.isdigit() else None
+    return {
+        "reachable": True,
+        "found": True,
+        "method": "doi",
+        "title": title,
+        "year": year_val,
+        "alerts": extract_crossref_alerts(message),
+    }
+
+
+def _verify_via_openalex_title(title, delay=0.0):
+    if delay > 0:
+        time.sleep(delay)
+    params = {"search": title, "per-page": "3"}
+    email = os.environ.get("OPENALEX_EMAIL", "").strip()
+    api_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    if email:
+        params["mailto"] = email
+    if api_key:
+        params["api_key"] = api_key
+    url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
+    try:
+        raw = _http_get(url, headers={"Accept": "application/json"})
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return {"reachable": False, "found": False, "error": f"OpenAlex HTTP {exc.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        return {"reachable": False, "found": False, "error": f"OpenAlex error: {exc}"}
+
+    results = payload.get("results") or []
+    if not results:
+        return {"reachable": True, "found": False, "method": "openalex_title", "title": "", "year": None, "alerts": []}
+
+    best = None
+    best_sim = -1.0
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        cand_title = re.sub(r"\s+", " ", (item.get("display_name") or item.get("title") or "").strip())
+        sim = title_similarity(title, cand_title)
+        if sim > best_sim:
+            best_sim = sim
+            alerts = ["OpenAlex marks work as retracted"] if item.get("is_retracted") else []
+            pub_year = item.get("publication_year")
+            best = {
+                "reachable": True,
+                "found": True,
+                "method": "openalex_title",
+                "title": cand_title,
+                "year": int(pub_year) if isinstance(pub_year, int) else None,
+                "sim": sim,
+                "alerts": alerts,
+            }
+    if best is None:
+        return {"reachable": True, "found": False, "method": "openalex_title", "title": "", "year": None, "alerts": []}
+    return best
+
+
+def _verification_result(
+    line_no,
+    key,
+    status,
+    method,
+    similarity=None,
+    matched_title="",
+    matched_year=None,
+    alerts=None,
+):
+    return {
+        "line": line_no,
+        "key": key,
+        "status": status,
+        "method": method,
+        "similarity": similarity,
+        "matched_title": matched_title,
+        "matched_year": matched_year,
+        "alerts": [] if alerts is None else alerts,
+    }
+
+
+def _evaluate_id_lookup(
+    lookup_res,
+    claimed_title,
+    id_label,
+    not_found_msg,
+    fallback_error,
+    id_mismatch_alerts,
+    errors,
+):
+    if not lookup_res["reachable"]:
+        errors.append(lookup_res.get("error", fallback_error))
+        return False, None
+    if not lookup_res["found"]:
+        id_mismatch_alerts.append(not_found_msg)
+        return True, None
+    sim = title_similarity(claimed_title, lookup_res["title"]) if claimed_title else 1.0
+    lookup_res["sim"] = sim
+    if sim >= 0.50:
+        return True, lookup_res
+    id_mismatch_alerts.append(
+        f"{id_label} resolved to a different title ('{lookup_res['title'][:80]}')"
+    )
+    return True, None
+
+
+def verify_bib_entry(entry_tuple, delay=0.35):
+    """Run 3-layer live metadata verification (arXiv ID -> CrossRef DOI -> OpenAlex title)."""
+    line_no, entry_type, key, body, balanced_ok = entry_tuple
+    if entry_type in SKIP_ENTRY_TYPES:
+        return _verification_result(line_no, key or f"@{entry_type}", "SKIPPED", "skipped")
+    if not balanced_ok:
+        return _verification_result(
+            line_no,
+            key or entry_type,
+            "SUSPICIOUS",
+            "syntax_error",
+            similarity=0.0,
+            alerts=[f"Unbalanced delimiter in @{entry_type} entry"],
+        )
+
+    fields = _parse_bib_field_values(body)
+    claimed_title = fields.get("title", "")
+    year_digits = re.sub(r"\D+", "", fields.get("year", ""))[:4]
+    claimed_year = int(year_digits) if len(year_digits) == 4 else None
+    arxiv_id = _extract_arxiv_id_from_fields(fields)
+    doi = _extract_doi_from_fields(fields)
+
+    any_reachable = False
+    attempted = 0
+    errors = []
+    id_mismatch_alerts = []
+    chosen = None
+
+    if arxiv_id:
+        attempted += 1
+        reached, chosen = _evaluate_id_lookup(
+            _verify_via_arxiv_id(arxiv_id, delay=delay),
+            claimed_title,
+            id_label=f"arXiv:{arxiv_id}",
+            not_found_msg=f"arXiv:{arxiv_id} not found on arXiv",
+            fallback_error="arXiv unreachable",
+            id_mismatch_alerts=id_mismatch_alerts,
+            errors=errors,
+        )
+        any_reachable = any_reachable or reached
+
+    if chosen is None and doi:
+        attempted += 1
+        reached, chosen = _evaluate_id_lookup(
+            _verify_via_crossref_doi(doi, delay=delay),
+            claimed_title,
+            id_label=f"DOI {doi}",
+            not_found_msg=f"DOI {doi} returned 404 on CrossRef",
+            fallback_error="CrossRef unreachable",
+            id_mismatch_alerts=id_mismatch_alerts,
+            errors=errors,
+        )
+        any_reachable = any_reachable or reached
+
+    if chosen is None and claimed_title:
+        attempted += 1
+        res_oa = _verify_via_openalex_title(claimed_title, delay=delay)
+        if res_oa["reachable"]:
+            any_reachable = True
+            if res_oa["found"]:
+                chosen = res_oa
+        else:
+            errors.append(res_oa.get("error", "OpenAlex unreachable"))
+
+    if attempted == 0:
+        return _verification_result(
+            line_no,
+            key,
+            "HALLUCINATED",
+            "none",
+            similarity=0.0,
+            alerts=["Entry lacks arXiv ID, DOI, and title"],
+        )
+
+    if not any_reachable:
+        return _verification_result(line_no, key, "BLOCKED", "blocked", alerts=errors)
+
+    if chosen is None and errors:
+        return _verification_result(
+            line_no,
+            key,
+            "BLOCKED",
+            "blocked",
+            alerts=id_mismatch_alerts + errors,
+        )
+
+    if chosen is None or chosen.get("sim", 0.0) < 0.50:
+        sim_val = round(float(chosen["sim"]), 4) if chosen and "sim" in chosen else 0.0
+        fallback_method = "arxiv_id" if arxiv_id else ("doi" if doi else "openalex_title")
+        method = chosen.get("method", "openalex_title") if chosen else fallback_method
+        return _verification_result(
+            line_no,
+            key,
+            "HALLUCINATED",
+            method,
+            similarity=sim_val,
+            matched_title=chosen.get("title", "") if chosen else "",
+            matched_year=chosen.get("year") if chosen else None,
+            alerts=id_mismatch_alerts,
+        )
+
+    sim_val = round(float(chosen["sim"]), 4)
+    chosen_alerts = list(chosen.get("alerts") or [])
+    alerts = list(id_mismatch_alerts) + chosen_alerts
+    matched_year = chosen.get("year")
+    year_mismatch = (
+        claimed_year is not None
+        and matched_year is not None
+        and abs(claimed_year - matched_year) > 1
+    )
+    if year_mismatch:
+        alerts.append(f"Year mismatch: bib={claimed_year} vs remote={matched_year}")
+
+    has_critical_alert = (
+        bool(id_mismatch_alerts)
+        or year_mismatch
+        or any(
+            token in alert.lower()
+            for alert in chosen_alerts
+            for token in ("withdrawn", "retract", "update-to")
+        )
+    )
+    status = "VERIFIED" if (sim_val >= 0.80 and not has_critical_alert) else "SUSPICIOUS"
+    return _verification_result(
+        line_no,
+        key,
+        status,
+        chosen["method"],
+        similarity=sim_val,
+        matched_title=chosen.get("title", ""),
+        matched_year=matched_year,
+        alerts=alerts,
+    )
+
+
+def verify_bib_text(text, delay=0.35):
+    """Run live 3-layer verification over all entries in a .bib text string."""
+    raw_entries = _split_bib_entries(text)
+    results = []
+    counts = {"VERIFIED": 0, "SUSPICIOUS": 0, "HALLUCINATED": 0, "BLOCKED": 0, "SKIPPED": 0}
+    first_live = True
+    for entry_tuple in raw_entries:
+        entry_delay = 0.0 if (first_live or entry_tuple[1] in SKIP_ENTRY_TYPES) else delay
+        if entry_tuple[1] not in SKIP_ENTRY_TYPES:
+            first_live = False
+        rec = verify_bib_entry(entry_tuple, delay=entry_delay)
+        results.append(rec)
+        counts[rec["status"]] = counts.get(rec["status"], 0) + 1
+
+    total = len(results)
+    denom = total - counts["SKIPPED"] - counts["BLOCKED"]
+    integrity_score = round(counts["VERIFIED"] / denom, 4) if denom > 0 else None
+    return {
+        "total": total,
+        "verified": counts["VERIFIED"],
+        "suspicious": counts["SUSPICIOUS"],
+        "hallucinated": counts["HALLUCINATED"],
+        "blocked": counts["BLOCKED"],
+        "skipped": counts["SKIPPED"],
+        "integrity_score": integrity_score,
+        "entries": results,
+    }
+
+
 def extract_crossref_alerts(message):
     """Return concise warning strings for CrossRef update-to notices or retracted titles."""
     alerts = []
@@ -509,14 +960,7 @@ def _lookup_single_doi(doi):
         raw = _http_get(cr_url)
         payload = json.loads(raw.decode("utf-8"))
         message = payload["message"]
-        title_list = message.get("title") or [""]
-        title = re.sub(r"\s+", " ", str(title_list[0]).strip())
-        year = ""
-        for date_key in ("published-print", "published-online", "issued", "created"):
-            parts = (message.get(date_key) or {}).get("date-parts") or []
-            if parts and parts[0]:
-                year = str(parts[0][0])
-                break
+        title, year = _extract_crossref_title_and_year(message)
         return {
             "doi": doi,
             "ok": True,
@@ -606,6 +1050,41 @@ def cmd_check_bib(args):
     return 1 if report["errors"] else 0
 
 
+def cmd_verify_bib(args):
+    bib_path = Path(args.bib_file)
+    if not bib_path.is_file():
+        print(f"File not found: {bib_path}", file=sys.stderr)
+        return 2
+    text = bib_path.read_text(encoding="utf-8", errors="replace")
+    report = verify_bib_text(text, delay=args.delay)
+    report["file"] = str(bib_path)
+    exit_code = 1 if (args.fail_on_hallucinated and report["hallucinated"] > 0) else 0
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return exit_code
+
+    score_str = f"{report['integrity_score']:.2%}" if report["integrity_score"] is not None else "n/a (all blocked/skipped)"
+    print(
+        f"Live-verified {report['total']} entries in {bib_path}: "
+        f"VERIFIED={report['verified']} SUSPICIOUS={report['suspicious']} "
+        f"HALLUCINATED={report['hallucinated']} BLOCKED={report['blocked']} "
+        f"SKIPPED={report['skipped']} | integrity_score={score_str}"
+    )
+    if report["blocked"] > 0:
+        print("WARNING: One or more entries were BLOCKED by rate limits or network errors (not counted as hallucinated).")
+    for rec in report["entries"]:
+        if rec["status"] == "SKIPPED":
+            continue
+        sim_str = f"sim={rec['similarity']:.2f}" if rec["similarity"] is not None else "sim=n/a"
+        alert_str = f" | alerts: {'; '.join(rec['alerts'])}" if rec["alerts"] else ""
+        print(
+            f"  [{rec['status']}] line {rec['line']} {rec['key']} "
+            f"(via {rec['method']}, {sim_str}){alert_str}"
+        )
+    return exit_code
+
+
 def build_parser():
     ap = argparse.ArgumentParser(description="Fetch and validate paper citations.")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -636,6 +1115,15 @@ def build_parser():
     p_chk = sub.add_parser("check-bib", help="Offline validator for a .bib file")
     p_chk.add_argument("bib_file", help="Path to .bib file")
     p_chk.add_argument("--json", action="store_true")
+
+    p_vbib = sub.add_parser(
+        "verify-bib",
+        help="Live 3-layer metadata verification (arXiv ID -> CrossRef DOI -> OpenAlex title)",
+    )
+    p_vbib.add_argument("bib_file", help="Path to .bib file")
+    p_vbib.add_argument("--delay", type=float, default=0.35, help="Polite inter-entry delay seconds (default 0.35)")
+    p_vbib.add_argument("--fail-on-hallucinated", action="store_true", help="Exit 1 when hallucinated > 0")
+    p_vbib.add_argument("--json", action="store_true")
     return ap
 
 
@@ -647,6 +1135,7 @@ def main(argv=None):
         "arxiv-bib": cmd_arxiv_bib,
         "doi": cmd_doi,
         "check-bib": cmd_check_bib,
+        "verify-bib": cmd_verify_bib,
     }
     return dispatch[args.command](args)
 

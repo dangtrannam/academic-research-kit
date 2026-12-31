@@ -267,6 +267,179 @@ class TestAuditLatex(unittest.TestCase):
             self.assertEqual(report_only_code, 0)
             self.assertEqual(fail_code, 1)
 
+    def test_hygiene_catches_reasoning_tags_and_boilerplate_without_inline_false_positives(self):
+        dirty_tex = "\n".join(
+            [
+                r"\begin{document}",
+                r"<think>Let me draft the method</think>",
+                r"[thinking] outline step",
+                r"[tool] invoked",
+                r"This section will describe our architecture and [INSERT TABLE HERE].",
+                r"Lorem ipsum dolor sit amet.",
+                r"\end{document}",
+            ]
+        )
+        clean_tex = "\n".join(
+            [
+                r"\begin{document}",
+                r"Our agent architecture invokes a [tool] module and a [plan] router inline.",
+                r"We evaluate spatial-temporal graph convolutions across three benchmarks.",
+                r"\end{document}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_dirty = root / "dirty.tex"
+            p_clean = root / "clean.tex"
+            p_dirty.write_text(dirty_tex, encoding="utf-8")
+            p_clean.write_text(clean_tex, encoding="utf-8")
+
+            rep_dirty = audit_latex.run_audit("hygiene", [str(p_dirty)], venue="ieee")
+            self.assertGreaterEqual(len(rep_dirty["flags"]), 5)
+            self.assertTrue(all(f["severity"] == "error" for f in rep_dirty["flags"]))
+
+            rep_clean = audit_latex.run_audit("hygiene", [str(p_clean)], venue="ieee")
+            self.assertEqual(rep_clean["flags"], [])
+
+    def test_assets_resolves_explicit_omitted_ext_graphicspath_and_flags_missing(self):
+        tex = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\graphicspath{{figs/}{plots/}}",
+                r"\begin{document}",
+                r"\includegraphics[width=\columnwidth]{direct.png}",
+                r"\includegraphics{arch_diagram}",
+                r"\includegraphics{missing_plot.pdf}",
+                r"\end{document}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "figs").mkdir()
+            (root / "direct.png").write_bytes(b"PNG")
+            (root / "figs" / "arch_diagram.pdf").write_bytes(b"%PDF")
+            tex_p = root / "main.tex"
+            tex_p.write_text(tex, encoding="utf-8")
+
+            rep = audit_latex.run_audit("assets", [str(tex_p)], venue="ieee")
+            self.assertEqual(len(rep["flags"]), 1)
+            self.assertEqual(rep["flags"][0]["severity"], "error")
+            self.assertIn("missing_plot.pdf", rep["flags"][0]["message"])
+
+    def test_sections_completeness_ml_conf_vs_fragment(self):
+        incomplete_ml = "\n".join(
+            [
+                r"\documentclass{article}",
+                r"\begin{document}",
+                r"\section{Introduction}",
+                r"Body text.",
+                r"\end{document}",
+            ]
+        )
+        complete_ml = "\n".join(
+            [
+                r"\documentclass{article}",
+                r"\begin{document}",
+                r"\begin{abstract}Summary.\end{abstract}",
+                r"\section{Introduction}",
+                r"\section{Limitations}",
+                r"\section*{Broader Impact}",
+                r"\end{document}",
+            ]
+        )
+        fragment = r"\section{Method}" + "\n" + "Single-file fragment without begin document.\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_inc = root / "inc.tex"
+            p_comp = root / "comp.tex"
+            p_frag = root / "frag.tex"
+            p_inc.write_text(incomplete_ml, encoding="utf-8")
+            p_comp.write_text(complete_ml, encoding="utf-8")
+            p_frag.write_text(fragment, encoding="utf-8")
+
+            rep_inc = audit_latex.run_audit("sections", [str(p_inc)], venue="ml-conf")
+            msgs = [f["message"] for f in rep_inc["flags"]]
+            self.assertTrue(any("abstract" in m for m in msgs))
+            self.assertTrue(any("Limitations" in m for m in msgs))
+            self.assertTrue(any("Broader Impact" in m for m in msgs))
+
+            rep_comp = audit_latex.run_audit("sections", [str(p_comp)], venue="ml-conf")
+            self.assertEqual(rep_comp["flags"], [])
+
+            rep_frag = audit_latex.run_audit("sections", [str(p_frag)], venue="ml-conf")
+            self.assertEqual(rep_frag["flags"], [])
+
+    def test_all_audit_passes_clean_ieee_manuscript_with_assets_and_abstract(self):
+        tex = "\n".join(
+            [
+                r"\documentclass[conference]{IEEEtran}",
+                r"\begin{document}",
+                r"\begin{abstract}We evaluate a leakage-free skeleton benchmark.\end{abstract}",
+                r"\section{Introduction}",
+                r"See Fig.~\ref{fig:pipe} and \cite{Ref2025}.",
+                r"\begin{figure}[t]",
+                r"\includegraphics[width=\columnwidth]{fig1.pdf}",
+                r"\caption{Overview of the two-stage skeleton fall detection benchmark pipeline across three group-disjoint datasets and CPU latency targets.}",
+                r"\label{fig:pipe}",
+                r"\end{figure}",
+                r"\bibliographystyle{IEEEtran}",
+                r"\bibliography{refs}",
+                r"\end{document}",
+            ]
+        )
+        bib = "@article{Ref2025,\n  author={J. Doe},\n  title={Benchmark},\n  journal={IEEE Access},\n  year={2025}\n}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fig1.pdf").write_bytes(b"%PDF-1.4")
+            (root / "refs.bib").write_text(bib, encoding="utf-8")
+            tex_p = root / "main.tex"
+            tex_p.write_text(tex, encoding="utf-8")
+            rep = audit_latex.run_audit("all", [str(tex_p)], venue="ieee")
+            self.assertEqual(rep["flags"], [])
+
+    def test_hygiene_catches_closing_think_and_commented_agent_trace(self):
+        tex = "% normal LaTeX comment\n% [acpx] leaked tool trace\nText </think> tail.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "trace.tex"
+            p.write_text(tex, encoding="utf-8")
+            rep = audit_latex.run_audit("hygiene", [str(p)], venue="ieee")
+            self.assertEqual(len(rep["flags"]), 2)
+
+    def test_sections_follows_input_files_nested_braces_and_no_dup_bracket_todo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fig_star.pdf").write_bytes(b"%PDF")
+            (root / "sec_end.tex").write_text(
+                r"\section{\emph{Discussion} and Limitations}" + "\n"
+                + r"\subsection*{Societal and Broader Impact}" + "\n"
+                + r"Body [TODO: fill ablation]." + "\n",
+                encoding="utf-8",
+            )
+            main_tex = "\n".join(
+                [
+                    r"\documentclass{article}",
+                    r"\begin{document}",
+                    r"\begin{abstract}Clean abstract.\end{abstract}",
+                    r"\includegraphics*{fig_star.pdf}",
+                    r"\input{sec_end}",
+                    r"\end{document}",
+                ]
+            )
+            main_p = root / "main.tex"
+            main_p.write_text(main_tex, encoding="utf-8")
+
+            # Checking main.tex finds Limitations & Broader Impact inside \input{sec_end}
+            rep_sec = audit_latex.run_audit("sections", [str(main_p)], venue="ml-conf")
+            self.assertEqual(rep_sec["flags"], [])
+            rep_assets = audit_latex.run_audit("assets", [str(main_p)], venue="ml-conf")
+            self.assertEqual(rep_assets["flags"], [])
+
+            # Scanning directory with 'all' flags [TODO: fill ablation] once (no duplicate syntax+hygiene)
+            rep_all = audit_latex.run_audit("all", [str(root)], venue="ml-conf")
+            todo_flags = [f for f in rep_all["flags"] if "TODO" in f["message"]]
+            self.assertEqual(len(todo_flags), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

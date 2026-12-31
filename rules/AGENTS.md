@@ -25,6 +25,7 @@ Durable cross-skill invariants for artifact-verified academic paper production u
 - Derive a short lowercase hyphenated `<slug>` (at most 5 words, no spaces) for each paper effort:
   - Plans: `outputs/.plans/<slug>.md`
   - Draft notes and evidence logs: `outputs/.drafts/<slug>-*.md`
+  - Multi-run experiment outputs (recommended for new runs): `outputs/<slug>/runs/<run-id>/` (`results.json`, `hardware_profile.json`); existing flat result directories (e.g., `outputs/<slug>-results/`) remain fully supported by `audit_claims.py`
   - Reports, matrices, audits, and reviews: `outputs/<slug>*.md`
   - Provenance sidecars: `outputs/<slug>.provenance.md`
   - LaTeX manuscripts: `papers/<slug>/`

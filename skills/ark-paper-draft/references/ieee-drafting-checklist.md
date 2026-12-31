@@ -34,3 +34,8 @@
 - [ ] All figures use vector PDF (plots/diagrams) or high-DPI PNG (montages/frames) with standalone captions.
 - [ ] Pre-handoff compile gate: full `pdflatex -> bibtex -> pdflatex -> pdflatex` exits clean, page count fits `venue-profiles.md`, no `Overfull \hbox >= 10 pt`, and figures/pages pass a visual inspection.
 - [ ] Page budget trimmed via concise prose, `@IEEEtranBSTCTL` (`bstctl.bib` + `\bstctlcite` to suppress verbose URLs or force `et al.` without deleting `.bib` provenance), or appendix moves—never via smaller fonts or narrower margins.
+
+## 5. Tri-Modal Figure Audit Checklist
+- [ ] **1. Numerical match vs. `facts.json`:** Every plotted bar, curve endpoint, error bar/CI band, callout annotation, and axis range matches `outputs/<slug>-facts.json` (zero stale pre-rerun numbers).
+- [ ] **2. Text, legend & caption fidelity:** Axes include explicit units (`ms`, `%`, `FP/h`, `MiB`), legend labels match manuscript condition/model names verbatim, acronyms are defined, and captions follow the 2–4 sentence standalone rule.
+- [ ] **3. Visual publication quality:** Vector PDF for charts/diagrams or >= 300 DPI PNG for raster montages; legible >= 8 pt typography at target IEEE single/double-column width; colorblind-safe palette paired with distinct line styles or markers; zero clipped labels or overlapping annotations.

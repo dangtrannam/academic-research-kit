@@ -33,6 +33,37 @@ ENV_TAG_RE = re.compile(r"\\(begin|end)\{([^}]+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 REF_RE = re.compile(r"\\(?:eq|c|C|auto|page)?ref\*?\{([^}]+)\}")
 PLACEHOLDER_RE = re.compile(r"(\[CITATION\s+NEEDED\]|\bTODO\b|\bTBD\b|\bPLACEHOLDER\b)", re.IGNORECASE)
+THINK_TAG_RE = re.compile(r"<\s*/?\s*think\s*>", re.IGNORECASE)
+AGENT_TRACE_LINE_RE = re.compile(r"^\s*(?:%\s*)?\[(?:thinking|plan|tool|acpx|client|done)\]", re.IGNORECASE)
+BOILERPLATE_PATTERNS = (
+    (re.compile(r"\[\s*(?:INSERT|TODO|PLACEHOLDER)\b[^\]]*\]", re.IGNORECASE), "template bracket placeholder"),
+    (re.compile(r"\blorem\s+ipsum\b", re.IGNORECASE), "'lorem ipsum' placeholder prose"),
+    (
+        re.compile(
+            r"\bthis\s+section\s+will\s+(?:describe|discuss|present|outline|detail|cover|explain)\b",
+            re.IGNORECASE,
+        ),
+        "template boilerplate ('this section will ...')",
+    ),
+    (
+        re.compile(
+            r"\byour\s+(?:abstract|introduction|method|methodology|results|discussion|conclusion|text|content)\s+goes\s+here\b",
+            re.IGNORECASE,
+        ),
+        "template boilerplate ('your ... goes here')",
+    ),
+    (re.compile(r"\badd\s+your\s+content\s+here\b", re.IGNORECASE), "template boilerplate ('add your content here')"),
+    (
+        re.compile(r"\breplace\s+this\s+(?:text|section|paragraph|placeholder)\b", re.IGNORECASE),
+        "template boilerplate ('replace this ...')",
+    ),
+)
+INCLUDEGRAPHICS_RE = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+GRAPHICSPATH_RE = re.compile(r"\\graphicspath\s*\{")
+SECTION_CMD_START_RE = re.compile(r"\\(?:section|subsection|paragraph)\*?\s*(?:\[[^\]]*\])?\s*\{")
+INPUT_INCLUDE_RE = re.compile(r"\\(?:input|include)\s*\{([^}]+)\}")
+BRACKET_PLACEHOLDER_SPAN_RE = re.compile(r"\[\s*(?:INSERT|TODO|PLACEHOLDER)\b[^\]]*\]", re.IGNORECASE)
+FIGURE_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".eps")
 
 SAFE_ARG_CMDS = re.compile(
     r"\\(?:label|ref|eqref|cref|Cref|autoref|pageref|bibitem|includegraphics|url|texttt|path|"
@@ -207,7 +238,14 @@ def _mask_percent_safe_spans(line):
 
 
 def check_latex_syntax_file(
-    clean_lines, path, results, all_labels, label_counts, raw_lines=None, has_t1_fontenc=False
+    clean_lines,
+    path,
+    results,
+    all_labels,
+    label_counts,
+    raw_lines=None,
+    has_t1_fontenc=False,
+    skip_bracket_placeholders=False,
 ):
     math_lines = _math_lines(clean_lines)
     env_stack = []
@@ -229,7 +267,10 @@ def check_latex_syntax_file(
                     severity="error",
                 )
 
-        for pm in PLACEHOLDER_RE.finditer(line):
+        placeholder_scan_line = (
+            BRACKET_PLACEHOLDER_SPAN_RE.sub(" ", line) if skip_bracket_placeholders else line
+        )
+        for pm in PLACEHOLDER_RE.finditer(placeholder_scan_line):
             flag(
                 results,
                 path,
@@ -690,6 +731,193 @@ def check_logs(
                     flag(results, lg, i, "logs", f"{mp.group(1)} warning: {mp.group(2).strip()[:140]}")
 
 
+def check_hygiene(parsed, results):
+    """Flag leaked LLM reasoning/agent trace tags and template boilerplate phrases."""
+    for path, (_, clean_lines, raw_lines) in parsed.items():
+        for lineno, raw_line in enumerate(raw_lines, 1):
+            raw_stripped = raw_line.rstrip("\r\n")
+            m_think = THINK_TAG_RE.search(raw_stripped)
+            if m_think:
+                flag(
+                    results,
+                    path,
+                    lineno,
+                    "hygiene",
+                    f"Leaked reasoning tag '{m_think.group(0)}' in manuscript",
+                    raw_stripped,
+                    severity="error",
+                )
+            m_trace = AGENT_TRACE_LINE_RE.search(raw_stripped)
+            if m_trace:
+                flag(
+                    results,
+                    path,
+                    lineno,
+                    "hygiene",
+                    f"Leaked agent trace marker '{m_trace.group(0).strip()}' at start of line",
+                    raw_stripped,
+                    severity="error",
+                )
+
+        for lineno, line in enumerate(clean_lines, 1):
+            for rx, label in BOILERPLATE_PATTERNS:
+                m_bp = rx.search(line)
+                if m_bp:
+                    flag(
+                        results,
+                        path,
+                        lineno,
+                        "hygiene",
+                        f"Unremoved {label}: '{m_bp.group(0)}'",
+                        line,
+                        severity="error",
+                    )
+
+
+def _extract_graphicspaths(clean_text):
+    dirs = []
+    for m in GRAPHICSPATH_RE.finditer(clean_text):
+        inner, _ = match_brace(clean_text, m.end() - 1)
+        for sub_dir in re.findall(r"\{([^}]+)\}", inner):
+            cleaned = sub_dir.strip()
+            if cleaned:
+                dirs.append(cleaned)
+    return dirs
+
+
+def check_assets(parsed, paths, results):
+    """Verify every \\includegraphics target resolves to an existing file on disk."""
+    common_root = _common_root(paths)
+    global_gpaths = [
+        gp
+        for clean_text, _, _ in parsed.values()
+        for gp in _extract_graphicspaths(clean_text)
+    ]
+
+    for path, (_, clean_lines, _) in parsed.items():
+        tex_dir = os.path.dirname(os.path.abspath(path))
+        dir_candidates = [tex_dir, common_root] + [
+            gp if os.path.isabs(gp) else os.path.normpath(os.path.join(base, gp))
+            for gp in global_gpaths
+            for base in (tex_dir, common_root)
+        ]
+        search_dirs = list(dict.fromkeys(dir_candidates))
+
+        for lineno, line in enumerate(clean_lines, 1):
+            for m in INCLUDEGRAPHICS_RE.finditer(line):
+                target = m.group(1).strip()
+                if not target or "\\" in target or "#" in target:
+                    continue
+                _, ext = os.path.splitext(target)
+                rel_candidates = [target] if ext else [target] + [target + e for e in FIGURE_EXTENSIONS]
+                if os.path.isabs(target):
+                    resolved = any(os.path.isfile(c) for c in rel_candidates)
+                else:
+                    resolved = any(
+                        os.path.isfile(os.path.join(sdir, c))
+                        for sdir in search_dirs
+                        for c in rel_candidates
+                    )
+                if not resolved:
+                    flag(
+                        results,
+                        path,
+                        lineno,
+                        "assets",
+                        f"Missing figure asset '{target}' referenced by \\includegraphics",
+                        line,
+                        severity="error",
+                    )
+
+
+def _expand_section_parsed_files(parsed):
+    """Expand parsed .tex map with any \\input / \\include targets referenced from scanned files."""
+    expanded = dict(parsed)
+    queue = list(parsed.keys())
+    seen = {os.path.normpath(os.path.abspath(p)) for p in queue}
+    while queue:
+        cur = queue.pop(0)
+        clean_text, _, _ = expanded[cur]
+        base_dir = os.path.dirname(os.path.abspath(cur))
+        for im in INPUT_INCLUDE_RE.finditer(clean_text):
+            rel = im.group(1).strip()
+            if not rel:
+                continue
+            cand = rel if rel.endswith(".tex") else f"{rel}.tex"
+            full = os.path.normpath(cand if os.path.isabs(cand) else os.path.join(base_dir, cand))
+            if full not in seen and os.path.isfile(full):
+                seen.add(full)
+                raw_lines = read_lines(full)
+                c_text, c_lines = strip_comments_preserve_lines(raw_lines)
+                expanded[full] = (c_text, c_lines, raw_lines)
+                queue.append(full)
+    return expanded
+
+
+def check_sections(parsed, venue, results):
+    """Check venue-required sections and abstract presence on full manuscripts."""
+    all_parsed = _expand_section_parsed_files(parsed)
+    doc_file = None
+    doc_line = 1
+    has_abstract = False
+    headings = []
+
+    for path, (clean_text, clean_lines, _) in all_parsed.items():
+        if doc_file is None:
+            for idx, ln in enumerate(clean_lines, 1):
+                if r"\begin{document}" in ln:
+                    doc_file = path
+                    doc_line = idx
+                    break
+        if r"\begin{abstract}" in clean_text or re.search(r"\\abstract\s*\{", clean_text):
+            has_abstract = True
+        for sm in SECTION_CMD_START_RE.finditer(clean_text):
+            raw_title, _ = match_brace(clean_text, sm.end() - 1)
+            norm_h = re.sub(r"\\[a-zA-Z@]+\*?", " ", raw_title)
+            norm_h = re.sub(r"[^a-z0-9]+", " ", norm_h.lower()).strip()
+            if norm_h:
+                headings.append(norm_h)
+
+    if doc_file is None:
+        return
+
+    if venue in ("ieee", "ml-conf") and not has_abstract:
+        flag(
+            results,
+            doc_file,
+            doc_line,
+            "sections",
+            f"Missing \\begin{{abstract}} in {venue} manuscript",
+            severity="warning",
+        )
+
+    if venue == "ml-conf":
+        if not any("limitation" in h for h in headings):
+            flag(
+                results,
+                doc_file,
+                doc_line,
+                "sections",
+                "Missing 'Limitations' section/heading expected by ml-conf venue profile",
+                severity="warning",
+            )
+        if not any(
+            ("broader impact" in h or "ethic" in h or "societal impact" in h)
+            for h in headings
+        ):
+            flag(
+                results,
+                doc_file,
+                doc_line,
+                "sections",
+                "Missing 'Broader Impact' or 'Ethics' section/heading expected by ml-conf venue profile",
+                severity="warning",
+            )
+
+
+PER_FILE_CHECKS = ("captions", "equations", "headings", "latex-syntax")
+
+
 def run_audit(
     check,
     paths,
@@ -709,12 +937,15 @@ def run_audit(
         raise ValueError("Check 'overlap' requires --against <prior.tex>.")
 
     per_file = (
-        ["captions", "equations", "headings", "latex-syntax"]
+        PER_FILE_CHECKS
         if check == "all"
-        else ([check] if check in ("captions", "equations", "headings", "latex-syntax") else [])
+        else ((check,) if check in PER_FILE_CHECKS else ())
     )
     run_cites = check in ("all", "citations")
     run_logs = check in ("all", "logs")
+    run_hygiene = check in ("all", "hygiene")
+    run_assets = check in ("all", "assets")
+    run_sections = check in ("all", "sections")
     run_overlap = check == "overlap" or (check == "all" and bool(against_paths))
 
     parsed = {}
@@ -748,8 +979,15 @@ def run_audit(
                 label_counts,
                 raw_lines=raw_lines,
                 has_t1_fontenc=has_t1_fontenc,
+                skip_bracket_placeholders=run_hygiene,
             )
 
+    if run_hygiene:
+        check_hygiene(parsed, results)
+    if run_assets:
+        check_assets(parsed, paths, results)
+    if run_sections:
+        check_sections(parsed, venue, results)
     if run_cites:
         check_citations(files, paths, results, venue=venue, bib_override=bib_override)
     if run_logs:
@@ -776,6 +1014,9 @@ def build_parser():
             "equations",
             "headings",
             "latex-syntax",
+            "hygiene",
+            "assets",
+            "sections",
             "citations",
             "logs",
             "overlap",

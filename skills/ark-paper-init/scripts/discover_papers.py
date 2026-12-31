@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Early-stage academic paper discovery via arXiv Atom API and Semantic Scholar Graph API.
+"""Early-stage academic paper discovery via arXiv, OpenAlex, and Semantic Scholar APIs.
 
 Pure Python 3 standard library (Windows, macOS, Linux).
-Optional environment variable: S2_API_KEY for higher Semantic Scholar rate limits.
+Optional environment variables:
+- S2_API_KEY for higher Semantic Scholar rate limits
+- OPENALEX_EMAIL / OPENALEX_API_KEY for OpenAlex polite pool / higher rate limits
 """
 import argparse
+import difflib
 import json
 import os
 import re
@@ -21,10 +24,20 @@ ATOM_NS = {
     "arxiv": "http://arxiv.org/schemas/atom",
     "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
 }
-USER_AGENT = "AcademicResearchKit/1.3 (https://github.com/dangtrannam/academic-research-kit)"
+USER_AGENT = "AcademicResearchKit/1.4 (https://github.com/dangtrannam/academic-research-kit)"
 S2_BASE = "https://api.semanticscholar.org/graph/v1"
+OPENALEX_BASE = "https://api.openalex.org"
 WITHDRAWN_RE = re.compile(r"\b(?:withdrawn|retracted)\b", re.IGNORECASE)
 WITHDRAWN_COMMENT_RE = re.compile(r"\b(?:withdrawn|retracted|misleading\s+results?)\b", re.IGNORECASE)
+ARXIV_ID_EXTRACT_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf)/|10\.48550/arxiv\.)([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)", re.IGNORECASE)
+STOPWORDS = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+        "in", "into", "is", "it", "its", "of", "on", "or", "our", "paper", "propose",
+        "proposed", "study", "that", "the", "their", "this", "to", "towards", "under",
+        "use", "using", "via", "we", "with", "within", "without",
+    }
+)
 
 S2_PAPER_FIELDS = (
     "paperId,title,authors,year,venue,citationCount,referenceCount,"
@@ -131,13 +144,17 @@ def parse_arxiv_atom(xml_text):
     return {"total": total, "entries": results}
 
 
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def normalize_s2_paper(raw):
     """Normalize a Semantic Scholar paper JSON object."""
     if not isinstance(raw, dict):
         return {}
     authors = [a.get("name", "") for a in (raw.get("authors") or []) if isinstance(a, dict) and a.get("name")]
-    ext = raw.get("externalIds") or {}
-    oa = raw.get("openAccessPdf") or {}
+    ext = _as_dict(raw.get("externalIds"))
+    oa = _as_dict(raw.get("openAccessPdf"))
     return {
         "paperId": raw.get("paperId", ""),
         "title": (raw.get("title") or "").strip(),
@@ -149,7 +166,7 @@ def normalize_s2_paper(raw):
         "referenceCount": raw.get("referenceCount"),
         "arxiv_id": ext.get("ArXiv", ""),
         "doi": ext.get("DOI", ""),
-        "openAccessPdf": oa.get("url", "") if isinstance(oa, dict) else "",
+        "openAccessPdf": oa.get("url", ""),
         "abstract": re.sub(r"\s+", " ", (raw.get("abstract") or "").strip()),
     }
 
@@ -162,6 +179,218 @@ def _s2_get_json(path, params=None, delay=0.0):
         url += "?" + urllib.parse.urlencode(params)
     text = _http_get(url, headers=_s2_headers())
     return json.loads(text)
+
+
+def _openalex_headers():
+    headers = {"Accept": "application/json"}
+    email = os.environ.get("OPENALEX_EMAIL", "").strip()
+    if email:
+        headers["User-Agent"] = f"{USER_AGENT} (mailto:{email})"
+    return headers
+
+
+def reconstruct_openalex_abstract(inv_index):
+    """Reconstruct plain-text abstract from OpenAlex abstract_inverted_index."""
+    if not isinstance(inv_index, dict) or not inv_index:
+        return ""
+    pos_to_word = {}
+    for word, positions in inv_index.items():
+        if not isinstance(word, str) or not isinstance(positions, list):
+            continue
+        clean_word = word.strip()
+        if not clean_word:
+            continue
+        for pos in positions:
+            if isinstance(pos, int) and pos >= 0:
+                pos_to_word[pos] = clean_word
+    if not pos_to_word:
+        return ""
+    words = [pos_to_word[idx] for idx in sorted(pos_to_word)]
+    return re.sub(r"\s+", " ", " ".join(words)).strip()
+
+
+def _clean_doi(raw_doi):
+    doi = (raw_doi or "").strip()
+    doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE)
+    return doi
+
+
+def normalize_openalex_work(raw):
+    """Normalize an OpenAlex work JSON object to the standard discovery schema."""
+    if not isinstance(raw, dict):
+        return {}
+    raw_id = (raw.get("id") or "").strip()
+    openalex_id = raw_id.rsplit("/", 1)[-1] if "openalex.org/" in raw_id else raw_id
+    title = re.sub(r"\s+", " ", (raw.get("display_name") or raw.get("title") or "").strip())
+
+    authors = []
+    for auth in raw.get("authorships") or []:
+        if not isinstance(auth, dict):
+            continue
+        name = (_as_dict(auth.get("author")).get("display_name") or "").strip()
+        if name:
+            authors.append(name)
+
+    primary_loc = _as_dict(raw.get("primary_location"))
+    source_obj = _as_dict(primary_loc.get("source"))
+    host_obj = _as_dict(raw.get("host_venue"))
+    venue = (source_obj.get("display_name") or host_obj.get("display_name") or "").strip()
+
+    ids_obj = _as_dict(raw.get("ids"))
+    doi = _clean_doi(raw.get("doi") or ids_obj.get("doi") or "")
+
+    arxiv_id = ""
+    probe_strings = [raw.get("doi") or ""] + [str(v) for v in ids_obj.values() if v]
+    for loc in raw.get("locations") or []:
+        if isinstance(loc, dict):
+            probe_strings.append(str(loc.get("landing_page_url") or ""))
+            probe_strings.append(str(loc.get("pdf_url") or ""))
+    for probe in probe_strings:
+        m = ARXIV_ID_EXTRACT_RE.search(probe)
+        if m:
+            arxiv_id = m.group(1)
+            break
+
+    oa_obj = _as_dict(raw.get("open_access"))
+    best_oa = _as_dict(raw.get("best_oa_location"))
+    oa_pdf = (
+        best_oa.get("pdf_url")
+        or primary_loc.get("pdf_url")
+        or oa_obj.get("oa_url")
+        or ""
+    ).strip()
+
+    abstract = reconstruct_openalex_abstract(raw.get("abstract_inverted_index"))
+    if not abstract and isinstance(raw.get("abstract"), str):
+        abstract = re.sub(r"\s+", " ", raw["abstract"].strip())
+
+    return {
+        "openalex_id": openalex_id,
+        "title": title,
+        "authors": authors,
+        "year": raw.get("publication_year"),
+        "venue": venue,
+        "citationCount": raw.get("cited_by_count"),
+        "doi": doi,
+        "arxiv_id": arxiv_id,
+        "openAccessPdf": oa_pdf,
+        "abstract": abstract,
+    }
+
+
+def _openalex_get_json(path, params=None, delay=0.0):
+    if delay > 0:
+        time.sleep(delay)
+    query_params = dict(params or {})
+    email = os.environ.get("OPENALEX_EMAIL", "").strip()
+    api_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    if email and "mailto" not in query_params:
+        query_params["mailto"] = email
+    if api_key and "api_key" not in query_params:
+        query_params["api_key"] = api_key
+    url = f"{OPENALEX_BASE}{path}"
+    if query_params:
+        url += "?" + urllib.parse.urlencode(query_params)
+    text = _http_get(url, headers=_openalex_headers())
+    return json.loads(text)
+
+
+def _normalize_text_for_overlap(text):
+    cleaned = re.sub(r"[^a-z0-9]+", " ", (text or "").lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _keywords_from_normalized(norm_text):
+    return {tok for tok in norm_text.split() if len(tok) >= 2 and tok not in STOPWORDS}
+
+
+def _extract_keywords(text):
+    return _keywords_from_normalized(_normalize_text_for_overlap(text))
+
+
+def _jaccard_similarity(tokens_a, tokens_b):
+    if not tokens_a or not tokens_b:
+        return 0.0
+    return len(tokens_a & tokens_b) / len(tokens_a | tokens_b)
+
+
+def score_overlap(topic_text, paper):
+    """Compute heuristic [0.0, 1.0] lexical + sequence similarity between topic and paper."""
+    norm_topic = _normalize_text_for_overlap(topic_text)
+    title = (paper.get("title") or "").strip()
+    abstract = (paper.get("abstract") or paper.get("summary") or "").strip()
+    norm_title = _normalize_text_for_overlap(title)
+    norm_full = _normalize_text_for_overlap(f"{title} {abstract}")
+    if not norm_topic or not norm_full:
+        return 0.0
+
+    kw_topic = _keywords_from_normalized(norm_topic)
+    kw_title = _keywords_from_normalized(norm_title)
+    kw_full = _keywords_from_normalized(norm_full)
+    jaccard_score = max(
+        _jaccard_similarity(kw_topic, kw_title),
+        _jaccard_similarity(kw_topic, kw_full),
+    )
+
+    seq_title = difflib.SequenceMatcher(None, norm_topic, norm_title).ratio() if norm_title else 0.0
+    clip_len = max(len(norm_topic) * 2, 160)
+    seq_full = difflib.SequenceMatcher(None, norm_topic, norm_full[:clip_len]).ratio()
+    seq_score = max(seq_title, seq_full)
+
+    return round(min(1.0, max(0.0, 0.5 * jaccard_score + 0.5 * seq_score)), 3)
+
+
+def assess_novelty(topic_text, candidates, top_k=5):
+    """Score candidate works for overlap and return an inferred Stage-0 novelty summary."""
+    scored = []
+    for item in candidates:
+        if not isinstance(item, dict) or not (item.get("title") or "").strip():
+            continue
+        sim = score_overlap(topic_text, item)
+        scored.append(
+            {
+                "title": item.get("title", ""),
+                "year": item.get("year"),
+                "source": item.get("source", "unknown"),
+                "similarity": sim,
+                "openalex_id": item.get("openalex_id", ""),
+                "arxiv_id": item.get("arxiv_id") or item.get("id", ""),
+                "doi": item.get("doi", ""),
+                "citationCount": item.get("citationCount"),
+            }
+        )
+    scored.sort(key=lambda r: r["similarity"], reverse=True)
+    if not scored:
+        return {
+            "query": topic_text,
+            "status": "inferred",
+            "caveat": "No candidate works returned; broaden query keywords before assessing overlap.",
+            "candidate_count": 0,
+            "max_similarity": 0.0,
+            "novelty_score": None,
+            "recommendation": "inconclusive",
+            "top_matches": [],
+        }
+
+    max_sim = scored[0]["similarity"]
+    novelty_score = round(1.0 - max_sim, 3)
+    if max_sim < 0.45:
+        recommendation = "go"
+    elif max_sim < 0.75:
+        recommendation = "differentiate"
+    else:
+        recommendation = "high-overlap"
+
+    return {
+        "query": topic_text,
+        "status": "inferred",
+        "caveat": "Heuristic Stage-0 pre-screen only; formal multi-round saturation belongs to ark-paper-lit.",
+        "candidate_count": len(scored),
+        "max_similarity": round(max_sim, 3),
+        "novelty_score": novelty_score,
+        "recommendation": recommendation,
+        "top_matches": scored[:top_k],
+    }
 
 
 def _format_authors(authors, limit=5):
@@ -178,6 +407,8 @@ def _print_s2_paper_line(idx, paper):
         ids.append(f"arXiv:{paper['arxiv_id']}")
     if paper.get("doi"):
         ids.append(f"DOI:{paper['doi']}")
+    if paper.get("openalex_id"):
+        ids.append(f"OpenAlex:{paper['openalex_id']}")
     id_str = " | ".join(ids) if ids else paper.get("paperId", "")
     cites = paper.get("citationCount")
     infl = paper.get("influentialCitationCount")
@@ -341,8 +572,128 @@ def cmd_s2_author(args):
     return 0
 
 
+def cmd_openalex(args):
+    per_page = max(1, min(int(args.limit), 50))
+    params = {"search": args.query, "per-page": str(per_page)}
+    if args.year_min is not None:
+        params["filter"] = f"from_publication_date:{int(args.year_min)}-01-01"
+    sort_map = {
+        "relevance": "relevance_score:desc",
+        "citations": "cited_by_count:desc",
+        "date": "publication_date:desc",
+    }
+    if args.sort in sort_map and args.sort != "relevance":
+        params["sort"] = sort_map[args.sort]
+
+    try:
+        data = _openalex_get_json("/works", params=params, delay=args.delay)
+    except Exception as exc:
+        return _handle_http_error(exc, "OpenAlex")
+
+    papers = [normalize_openalex_work(item) for item in (data.get("results") or [])]
+    total = (data.get("meta") or {}).get("count")
+    if args.json:
+        print(json.dumps({"total": total, "papers": papers}, indent=2, ensure_ascii=False))
+        return 0
+    if not papers:
+        print("No OpenAlex results found.")
+        return 0
+    print(f"Total matches: {total if total is not None else len(papers)} (showing {len(papers)}):\n")
+    for i, p in enumerate(papers, 1):
+        _print_s2_paper_line(i, p)
+        if p.get("abstract"):
+            print(f"   Abstract: {p['abstract'][:260]}{'...' if len(p['abstract']) > 260 else ''}")
+        print()
+    return 0
+
+
+def cmd_novelty(args):
+    candidates = []
+    blocked_sources = []
+    per_page = max(1, min(int(args.limit), 50))
+
+    if args.source in ("openalex", "both"):
+        oa_params = {"search": args.query, "per-page": str(per_page)}
+        if args.year_min is not None:
+            oa_params["filter"] = f"from_publication_date:{int(args.year_min)}-01-01"
+        try:
+            oa_data = _openalex_get_json("/works", params=oa_params, delay=args.delay)
+            for raw in oa_data.get("results") or []:
+                norm = normalize_openalex_work(raw)
+                norm["source"] = "openalex"
+                candidates.append(norm)
+        except Exception as exc:
+            _handle_http_error(exc, "OpenAlex")
+            blocked_sources.append("openalex")
+
+    if args.source in ("arxiv", "both"):
+        if '"' in args.query:
+            ax_q = build_arxiv_query(args.query)
+        else:
+            norm_tokens = [
+                tok
+                for tok in _normalize_text_for_overlap(args.query).split()
+                if len(tok) >= 2 and tok not in STOPWORDS
+            ][:8]
+            ax_q = build_arxiv_query(" ".join(norm_tokens) or args.query)
+        ax_params = {"search_query": ax_q, "max_results": str(per_page), "sortBy": "relevance", "sortOrder": "descending"}
+        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode(ax_params)
+        if args.delay > 0:
+            time.sleep(args.delay)
+        try:
+            ax_parsed = parse_arxiv_atom(_http_get(url))
+            for entry in ax_parsed.get("entries") or []:
+                pub_year = int(entry["published"][:4]) if (entry.get("published") or "")[:4].isdigit() else None
+                if args.year_min is not None and pub_year is not None and pub_year < int(args.year_min):
+                    continue
+                candidates.append(
+                    {
+                        "title": entry.get("title", ""),
+                        "abstract": entry.get("summary", ""),
+                        "year": pub_year,
+                        "arxiv_id": entry.get("id", ""),
+                        "doi": "",
+                        "openalex_id": "",
+                        "citationCount": None,
+                        "source": "arxiv",
+                    }
+                )
+        except Exception as exc:
+            _handle_http_error(exc, "arXiv")
+            blocked_sources.append("arxiv")
+
+    requested_count = 2 if args.source == "both" else 1
+    if len(blocked_sources) >= requested_count:
+        return 1
+
+    report = assess_novelty(args.query, candidates)
+    if blocked_sources:
+        report["blocked_sources"] = blocked_sources
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    score_disp = f"{report['novelty_score']:.3f}" if report["novelty_score"] is not None else "n/a"
+    print(
+        f"Novelty pre-screen [{report['status']}]: score={score_disp} "
+        f"(max_similarity={report['max_similarity']:.3f}) -> {report['recommendation'].upper()}"
+    )
+    print(f"Candidates evaluated: {report['candidate_count']}")
+    if blocked_sources:
+        print(f"Warning: blocked sources: {', '.join(blocked_sources)}")
+    print(f"Caveat: {report['caveat']}\n")
+    for idx, match in enumerate(report["top_matches"], 1):
+        id_tok = match.get("arxiv_id") or match.get("doi") or match.get("openalex_id") or "n/a"
+        print(
+            f"{idx}. [sim={match['similarity']:.3f}] {match['title']} "
+            f"({match.get('year') or 'n/a'}, {match['source']}, {id_tok})"
+        )
+    return 0
+
+
 def build_parser():
-    ap = argparse.ArgumentParser(description="Discover academic papers via arXiv and Semantic Scholar.")
+    ap = argparse.ArgumentParser(description="Discover academic papers via arXiv, OpenAlex, and Semantic Scholar.")
     sub = ap.add_subparsers(dest="command", required=True)
 
     p_ax = sub.add_parser("arxiv", help="Search or fetch papers from arXiv Atom API")
@@ -355,6 +706,22 @@ def build_parser():
     p_ax.add_argument("--sort", choices=("relevance", "date", "updated"), default="relevance")
     p_ax.add_argument("--delay", type=float, default=0.0, help="Polite pre-request delay seconds")
     p_ax.add_argument("--json", action="store_true")
+
+    p_oa = sub.add_parser("openalex", help="Search works via OpenAlex API (10,000 req/day free)")
+    p_oa.add_argument("query", help="Search query string")
+    p_oa.add_argument("--limit", type=int, default=10, help="Max results (default 10, capped at 50)")
+    p_oa.add_argument("--year-min", type=int, default=None, help="Minimum publication year (e.g. 2022)")
+    p_oa.add_argument("--sort", choices=("relevance", "citations", "date"), default="relevance")
+    p_oa.add_argument("--delay", type=float, default=0.0)
+    p_oa.add_argument("--json", action="store_true")
+
+    p_nov = sub.add_parser("novelty", help="Heuristic Stage-0 overlap pre-screen against OpenAlex/arXiv")
+    p_nov.add_argument("query", help="Proposed topic title or one-sentence hypothesis")
+    p_nov.add_argument("--limit", type=int, default=10, help="Candidates per source (default 10, max 50)")
+    p_nov.add_argument("--year-min", type=int, default=None, help="Minimum publication year (e.g. 2020)")
+    p_nov.add_argument("--source", choices=("openalex", "arxiv", "both"), default="openalex")
+    p_nov.add_argument("--delay", type=float, default=0.0)
+    p_nov.add_argument("--json", action="store_true")
 
     p_s2s = sub.add_parser("s2-search", help="Search papers via Semantic Scholar Graph API")
     p_s2s.add_argument("query", help="Search query string")
@@ -392,19 +759,18 @@ def build_parser():
 def main(argv=None):
     _configure_stdio()
     args = build_parser().parse_args(argv)
-    if args.command == "arxiv":
-        return cmd_arxiv(args)
-    if args.command == "s2-search":
-        return cmd_s2_search(args)
-    if args.command == "s2-paper":
-        return cmd_s2_paper(args)
-    if args.command == "s2-citations":
-        return _cmd_s2_edges(args, "citations")
-    if args.command == "s2-references":
-        return _cmd_s2_edges(args, "references")
-    if args.command == "s2-author":
-        return cmd_s2_author(args)
-    return 1
+    dispatch = {
+        "arxiv": cmd_arxiv,
+        "openalex": cmd_openalex,
+        "novelty": cmd_novelty,
+        "s2-search": cmd_s2_search,
+        "s2-paper": cmd_s2_paper,
+        "s2-citations": lambda a: _cmd_s2_edges(a, "citations"),
+        "s2-references": lambda a: _cmd_s2_edges(a, "references"),
+        "s2-author": cmd_s2_author,
+    }
+    handler = dispatch.get(args.command)
+    return handler(args) if handler else 1
 
 
 if __name__ == "__main__":

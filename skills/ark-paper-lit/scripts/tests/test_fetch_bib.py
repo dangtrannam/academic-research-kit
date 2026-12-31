@@ -1,6 +1,12 @@
+import io
+import json
 import sys
+import tempfile
 import unittest
+import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -204,6 +210,253 @@ class TestFetchBib(unittest.TestCase):
         warn_msgs = [w["message"] for w in res["warnings"]]
         self.assertTrue(any("missing 'journal'" in m for m in warn_msgs))
         self.assertTrue(any("missing 'booktitle'" in m for m in warn_msgs))
+
+    def test_title_similarity_handles_latex_braces_and_punctuation(self):
+        sim = fetch_bib.title_similarity(
+            r"{Vision-Based} Fall Detection Using \textbf{ST-GCN}: A Study",
+            "Vision-based fall detection using ST-GCN - a study",
+        )
+        self.assertGreaterEqual(sim, 0.98)
+        self.assertLess(
+            fetch_bib.title_similarity("Quantum Error Correction", "Vision-Based Fall Detection"),
+            0.35,
+        )
+
+    def test_verify_bib_layer1_arxiv_verified_and_withdrawn_suspicious(self):
+        bib = """
+        @IEEEtranBSTCTL{IEEEexample:BSTcontrol,
+          CTLdash_repeated_names = {no}
+        }
+        @article{Zahan2025,
+          author = {Jane Zahan and Ali Hassan},
+          title = {{Modeling Human Skeleton Joint Dynamics for Fall Detection}},
+          journal = {arXiv preprint arXiv:2503.06938v1},
+          eprint = {2503.06938v1},
+          year = {2025}
+        }
+        @article{Bob2024,
+          author = {Bob Example},
+          title = {Old Retracted Study},
+          eprint = {2401.00001v2},
+          year = {2024}
+        }
+        """
+
+        def fake_get(url, headers=None, timeout=20):
+            if "2503.06938v1" in url:
+                return SAMPLE_ATOM
+            if "2401.00001v2" in url:
+                only_second = SAMPLE_ATOM.split(b"<entry>")[0] + b"<entry>" + SAMPLE_ATOM.split(b"<entry>")[2]
+                return only_second
+            raise AssertionError(f"Unexpected URL {url}")
+
+        with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_get):
+            report = fetch_bib.verify_bib_text(bib, delay=0.0)
+        self.assertEqual(report["skipped"], 1)
+        self.assertEqual(report["verified"], 1)
+        self.assertEqual(report["suspicious"], 1)
+        self.assertEqual(report["hallucinated"], 0)
+        self.assertAlmostEqual(report["integrity_score"], 0.5, places=3)
+        by_key = {e["key"]: e for e in report["entries"]}
+        self.assertEqual(by_key["Zahan2025"]["status"], "VERIFIED")
+        self.assertEqual(by_key["Zahan2025"]["method"], "arxiv_id")
+        self.assertEqual(by_key["Bob2024"]["status"], "SUSPICIOUS")
+        self.assertTrue(any("withdrawn" in a.lower() for a in by_key["Bob2024"]["alerts"]))
+
+    def test_verify_bib_layer2_crossref_verified_and_retraction_alert(self):
+        bib = """
+        @article{Keskes2021,
+          author = {Oussama Keskes and Rita Noumeir},
+          title = {{Vision-Based Fall Detection Using ST-GCN}},
+          journal = {IEEE Access},
+          year = {2021},
+          doi = {10.1109/ACCESS.2021.3058219}
+        }
+        @article{Retracted2022,
+          author = {Bad Author},
+          title = {Bad Study on Sensors},
+          journal = {Sensors},
+          year = {2022},
+          doi = {10.1000/ret.2022}
+        }
+        """
+
+        def fake_get(url, headers=None, timeout=20):
+            if "3058219" in url:
+                return json.dumps(
+                    {
+                        "message": {
+                            "title": ["Vision-Based Fall Detection Using ST-GCN"],
+                            "published-print": {"date-parts": [[2021, 7]]},
+                            "update-to": [],
+                        }
+                    }
+                ).encode("utf-8")
+            if "ret.2022" in url:
+                return json.dumps(
+                    {
+                        "message": {
+                            "title": ["Bad Study on Sensors"],
+                            "published-print": {"date-parts": [[2022, 1]]},
+                            "update-to": [{"type": "retraction", "DOI": "10.1000/notice"}],
+                        }
+                    }
+                ).encode("utf-8")
+            raise AssertionError(f"Unexpected URL {url}")
+
+        with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_get):
+            report = fetch_bib.verify_bib_text(bib, delay=0.0)
+        by_key = {e["key"]: e for e in report["entries"]}
+        self.assertEqual(by_key["Keskes2021"]["status"], "VERIFIED")
+        self.assertEqual(by_key["Keskes2021"]["method"], "doi")
+        self.assertEqual(by_key["Retracted2022"]["status"], "SUSPICIOUS")
+        self.assertTrue(any("retraction" in a.lower() for a in by_key["Retracted2022"]["alerts"]))
+
+    def test_verify_bib_layer3_openalex_and_blocked_vs_hallucinated_cli(self):
+        bib = """
+        @inproceedings{RealConf2023,
+          author = {Ada Lovelace},
+          title = {Spatial Temporal Graph Convolutions for Skeleton Action Recognition},
+          booktitle = {AAAI},
+          year = {2023}
+        }
+        @inproceedings{PartialMatch2023,
+          author = {Ada Lovelace},
+          title = {Spatial Temporal Graph Convolutions for Cooking},
+          booktitle = {AAAI},
+          year = {2023}
+        }
+        @article{Fabricated2025,
+          author = {Ghost Writer},
+          title = {Nonexistent Hyperbolic Quantum Telepathy Benchmark},
+          journal = {Fake Letters},
+          year = {2025}
+        }
+        """
+
+        def fake_oa(url, headers=None, timeout=20):
+            if "Skeleton" in url:
+                res = [{"display_name": "Spatial Temporal Graph Convolutions for Skeleton Action Recognition", "publication_year": 2023}]
+            elif "Cooking" in url:
+                res = [{"display_name": "Spatial Temporal Graph Convolutions for Action Recognition", "publication_year": 2023}]
+            else:
+                res = [{"display_name": "Unrelated Astronomy Survey", "publication_year": 2020}]
+            return json.dumps({"results": res}).encode("utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bib_p = Path(tmp) / "refs.bib"
+            bib_p.write_text(bib, encoding="utf-8")
+
+            buf = io.StringIO()
+            with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_oa):
+                with redirect_stdout(buf):
+                    rc = fetch_bib.main(["verify-bib", str(bib_p), "--delay", "0", "--fail-on-hallucinated", "--json"])
+            self.assertEqual(rc, 1)
+            out = json.loads(buf.getvalue())
+            by_key = {e["key"]: e for e in out["entries"]}
+            self.assertEqual(by_key["RealConf2023"]["status"], "VERIFIED")
+            self.assertEqual(by_key["PartialMatch2023"]["status"], "SUSPICIOUS")
+            self.assertEqual(by_key["Fabricated2025"]["status"], "HALLUCINATED")
+
+            # HTTP 429 / offline must classify as BLOCKED (exit 0 even with --fail-on-hallucinated)
+            http_429 = urllib.error.HTTPError("https://api.openalex.org/works", 429, "Too Many Requests", {}, None)
+            buf_blk = io.StringIO()
+            with mock.patch.object(fetch_bib, "_http_get", side_effect=http_429):
+                with redirect_stdout(buf_blk):
+                    rc_blk = fetch_bib.main(["verify-bib", str(bib_p), "--delay", "0", "--fail-on-hallucinated", "--json"])
+            self.assertEqual(rc_blk, 0)
+            out_blk = json.loads(buf_blk.getvalue())
+            self.assertEqual(out_blk["blocked"], 3)
+            self.assertEqual(out_blk["hallucinated"], 0)
+            self.assertIsNone(out_blk["integrity_score"])
+
+    def test_verify_bib_year_mismatch_downgrades_to_suspicious(self):
+        bib = """
+        @article{WrongYear2019,
+          author = {Oussama Keskes},
+          title = {Vision-Based Fall Detection Using ST-GCN},
+          journal = {IEEE Access},
+          year = {2018},
+          doi = {10.1109/ACCESS.2021.3058219}
+        }
+        """
+        payload = json.dumps(
+            {
+                "message": {
+                    "title": ["Vision-Based Fall Detection Using ST-GCN"],
+                    "published-print": {"date-parts": [[2021, 7]]},
+                    "update-to": [],
+                }
+            }
+        ).encode("utf-8")
+        with mock.patch.object(fetch_bib, "_http_get", return_value=payload):
+            rep = fetch_bib.verify_bib_text(bib, delay=0.0)
+        self.assertEqual(rep["entries"][0]["status"], "SUSPICIOUS")
+        self.assertTrue(any("Year mismatch" in a for a in rep["entries"][0]["alerts"]))
+
+    def test_verify_bib_404_doi_falls_back_to_openalex_with_mismatch_alert(self):
+        bib = """
+        @article{BadDoi2023,
+          author = {Ada Lovelace},
+          title = {Spatial Temporal Graph Convolutions for Skeleton Action Recognition},
+          journal = {IEEE Access},
+          year = {2023},
+          doi = {10.1109/FAKE.999999}
+        }
+        """
+        http_404 = urllib.error.HTTPError("https://api.crossref.org", 404, "Not Found", {}, None)
+
+        def fake_get(url, headers=None, timeout=20):
+            if "crossref.org" in url:
+                raise http_404
+            return json.dumps(
+                {
+                    "results": [
+                        {
+                            "display_name": "Spatial Temporal Graph Convolutions for Skeleton Action Recognition",
+                            "publication_year": 2023,
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+
+        with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_get):
+            rep = fetch_bib.verify_bib_text(bib, delay=0.0)
+        # Title matched on OpenAlex, but declared DOI 404'd -> SUSPICIOUS rather than clean VERIFIED
+        self.assertEqual(rep["entries"][0]["status"], "SUSPICIOUS")
+        self.assertTrue(any("404" in a for a in rep["entries"][0]["alerts"]))
+
+    def test_verify_bib_unbalanced_and_empty_metadata_entries(self):
+        rep_unbal = fetch_bib.verify_bib_text("@article{broken,\n  title = {Unclosed\n", delay=0.0)
+        self.assertEqual(rep_unbal["entries"][0]["status"], "SUSPICIOUS")
+        self.assertEqual(rep_unbal["entries"][0]["method"], "syntax_error")
+
+        rep_empty = fetch_bib.verify_bib_text("@misc{EmptyKey,\n  author = {Nobody}\n}", delay=0.0)
+        self.assertEqual(rep_empty["entries"][0]["status"], "HALLUCINATED")
+        self.assertEqual(rep_empty["entries"][0]["method"], "none")
+
+    def test_verify_bib_datacite_404_plus_openalex_429_is_blocked_not_hallucinated(self):
+        bib = """
+        @misc{ZenodoDataset2024,
+          author = {Data Author},
+          title = {Benchmark Skeleton Dataset Archive},
+          year = {2024},
+          doi = {10.5281/zenodo.1234567}
+        }
+        """
+        cr_404 = urllib.error.HTTPError("https://api.crossref.org", 404, "Not Found", {}, None)
+        oa_429 = urllib.error.HTTPError("https://api.openalex.org", 429, "Too Many Requests", {}, None)
+
+        def fake_get(url, headers=None, timeout=20):
+            if "crossref.org" in url:
+                raise cr_404
+            raise oa_429
+
+        with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_get):
+            rep = fetch_bib.verify_bib_text(bib, delay=0.0)
+        self.assertEqual(rep["entries"][0]["status"], "BLOCKED")
+        self.assertEqual(rep["hallucinated"], 0)
+        self.assertEqual(rep["blocked"], 1)
 
 
 if __name__ == "__main__":

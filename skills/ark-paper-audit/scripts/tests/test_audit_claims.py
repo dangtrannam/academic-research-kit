@@ -1,7 +1,9 @@
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -226,6 +228,204 @@ class TestAuditClaims(unittest.TestCase):
         res_all = audit_claims.check_tex_against_facts(tex, facts, include_bounds=True)
         self.assertEqual(res_all["unmatched"], [])
         self.assertEqual(res_all["matched"][0]["matches"][0]["key"], "exp3.M4.f1_score.mean")
+
+    def test_source_hashes_and_verify_hashes_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            res_json = root / "run1.json"
+            res_json.write_text(json.dumps({"latency_ms": 12.4}), encoding="utf-8")
+            facts_file = root / "facts.json"
+
+            with redirect_stdout(io.StringIO()):
+                rc = audit_claims.main(["extract-facts", str(res_json), "--out", str(facts_file)])
+            self.assertEqual(rc, 0)
+            payload = json.loads(facts_file.read_text(encoding="utf-8"))
+            self.assertIn(str(res_json), payload["source_hashes"])
+
+            # Intact
+            buf_ok = io.StringIO()
+            with redirect_stdout(buf_ok):
+                rc_ok = audit_claims.main(["verify-hashes", str(facts_file), "--json"])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(json.loads(buf_ok.getvalue())["passed"])
+
+            # Modified source file
+            res_json.write_text(json.dumps({"latency_ms": 99.9}), encoding="utf-8")
+            buf_mod = io.StringIO()
+            with redirect_stdout(buf_mod):
+                rc_mod = audit_claims.main(["verify-hashes", str(facts_file), "--json"])
+            self.assertEqual(rc_mod, 1)
+            rep_mod = json.loads(buf_mod.getvalue())
+            self.assertEqual(len(rep_mod["modified"]), 1)
+
+            # Missing source file
+            res_json.unlink()
+            buf_miss = io.StringIO()
+            with redirect_stdout(buf_miss):
+                rc_miss = audit_claims.main(["verify-hashes", str(facts_file), "--json"])
+            self.assertEqual(rc_miss, 1)
+            rep_miss = json.loads(buf_miss.getvalue())
+            self.assertEqual(len(rep_miss["missing"]), 1)
+
+    def test_csv_ingestion_emits_role_tagged_facts_and_proportions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            csv_p = root / "bench_summary.csv"
+            csv_p.write_text(
+                "condition,accuracy,f1_score,latency_ms,std\n"
+                "ST-GCN-M4,0.8731,0.8610,12.42,0.018\n"
+                "PoseTCN,0.8120,0.7990,8.15,0.025\n",
+                encoding="utf-8",
+            )
+            payload = audit_claims.extract_facts_from_files([str(root)])
+            by_key = {f["key"]: f for f in payload["facts"]}
+            self.assertAlmostEqual(by_key["csv.bench_summary.ST-GCN-M4.accuracy"]["pct"], 87.31, places=2)
+            self.assertAlmostEqual(by_key["csv.bench_summary.ST-GCN-M4.latency_ms"]["value"], 12.42, places=2)
+            self.assertEqual(by_key["csv.bench_summary.ST-GCN-M4.std"]["role"], "spread")
+            self.assertIn("ST-GCN-M4", audit_claims.extract_conditions_from_facts(payload))
+
+    def test_strict_section_scalars_and_condition_whitelist(self):
+        facts = {
+            "facts": [
+                {"source": "bench.csv", "category": "csv", "key": "csv.bench.ST-GCN-M4.f1_score", "role": "primary", "value": 0.873, "pct": 87.3},
+                {"source": "bench.csv", "category": "csv", "key": "csv.bench.ST-GCN-M4.latency_ms", "role": "primary", "value": 12.42},
+                {"source": "bench.csv", "category": "csv", "key": "csv.bench.Baseline-M0.f1_score", "role": "primary", "value": 0.812, "pct": 81.2},
+                {"source": "bench.csv", "category": "csv", "key": "csv.bench.Baseline-M0.latency_ms", "role": "primary", "value": 14.50},
+            ]
+        }
+        tex = "\n".join(
+            [
+                r"\section{Introduction}",
+                r"Prior edge deployments targeted 33.3 ms budgets in 2024 across 3 cameras.",
+                r"\section{Experimental Results}",
+                r"As shown in Fig. 4 and Section 3.2, batch size 64 at $p < 0.05$ achieves 12.4 ms latency.",
+                r"However, an unverified claim of 4.85 ms appears here.",
+                r"\begin{table}[t]",
+                r"\begin{tabular}{lcc}",
+                r"Condition & F1 & Latency (ms) \\",
+                r"\textbf{Baseline-M0} & 0.812 & 14.5 \\",
+                r"\textbf{ST-GCN-M4} & 0.873 & 12.4 \\",
+                r"Phantom-Ablation-Z & 0.873 & 12.4 \\",
+                r"\end{tabular}",
+                r"\end{table}",
+            ]
+        )
+        # Default mode leaves scalar/condition checks off (zero regression)
+        res_default = audit_claims.check_tex_against_facts(tex, facts)
+        self.assertNotIn("unmatched_scalars", res_default)
+
+        # Strict scalar + condition check
+        res_strict = audit_claims.check_tex_against_facts(
+            tex,
+            facts,
+            check_scalars=True,
+            conditions=["Baseline-M0", "ST-GCN-M4"],
+        )
+        # 33.3 ms in Introduction is lenient -> exempted; Fig. 4, Section 3.2, 64, 0.05 -> allowlisted/masked
+        # Only 4.85 in Experimental Results is flagged!
+        unmatched_vals = [u["claimed_scalar"] for u in res_strict["unmatched_scalars"]]
+        self.assertEqual(unmatched_vals, [4.85])
+
+        # Fabricated condition Phantom-Ablation-Z is flagged, while header & known rows pass
+        bad_conds = [c["condition"] for c in res_strict["unknown_conditions"]]
+        self.assertEqual(bad_conds, ["Phantom-Ablation-Z"])
+
+    def test_markdown_table_strict_section_scalars_and_conditions(self):
+        facts = {
+            "facts": [
+                {"source": "b.csv", "category": "csv", "key": "csv.b.Arm-A.f1_score", "role": "primary", "value": 0.912},
+            ]
+        }
+        md = "\n".join(
+            [
+                "## Related Work",
+                "Prior systems needed 45.6 ms.",
+                "## Results",
+                "| Condition | F1 |",
+                "|---|---|",
+                "| Arm-A | 0.912 |",
+                "| Ghost-Arm | 0.777 |",
+            ]
+        )
+        rep = audit_claims.check_tex_against_facts(md, facts, check_scalars=True, conditions=["Arm-A"])
+        self.assertEqual([u["claimed_scalar"] for u in rep["unmatched_scalars"]], [0.777])
+        self.assertEqual([c["condition"] for c in rep["unknown_conditions"]], ["Ghost-Arm"])
+
+    def test_check_tex_cli_scalars_and_conditions_from_facts_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            csv_p = root / "runs.csv"
+            csv_p.write_text("condition,latency_ms\nModelA,11.2\n", encoding="utf-8")
+            facts_p = root / "facts.json"
+            with redirect_stdout(io.StringIO()):
+                audit_claims.main(["extract-facts", str(csv_p), "--out", str(facts_p)])
+
+            clean_tex = root / "clean.tex"
+            clean_tex.write_text(
+                "\\section{Results}\n\\begin{tabular}{lc}\nModelA & 11.2 \\\\\n\\end{tabular}\n",
+                encoding="utf-8",
+            )
+            bad_tex = root / "bad.tex"
+            bad_tex.write_text(
+                "\\section{Results}\n\\begin{tabular}{lc}\nFakeModel & 99.4 \\\\\n\\end{tabular}\n",
+                encoding="utf-8",
+            )
+            with redirect_stdout(io.StringIO()):
+                rc_clean = audit_claims.main(
+                    ["check-tex", str(clean_tex), "--facts", str(facts_p), "--check-scalars", "--conditions-from-facts", "--json"]
+                )
+                rc_bad = audit_claims.main(
+                    ["check-tex", str(bad_tex), "--facts", str(facts_p), "--check-scalars", "--conditions-from-facts", "--json"]
+                )
+            self.assertEqual(rc_clean, 0)
+            self.assertEqual(rc_bad, 1)
+
+    def test_verify_hashes_legacy_payload_without_hashes(self):
+        rep = audit_claims.verify_fact_hashes({"generated_from": ["old.json"], "facts": []})
+        self.assertFalse(rep["has_hashes"])
+        self.assertFalse(rep["passed"])
+        self.assertIn("warning", rep)
+
+    def test_real_latex_en_dashes_thousands_lenient_tables_and_escaped_amp(self):
+        facts = {
+            "facts": [
+                {"source": "s.json", "category": "generic", "key": "conditions.Ryu & Jung.metrics.f1", "role": "primary", "value": 0.912},
+                {"source": "s.json", "category": "generic", "key": "conditions.Ryu & Jung.metrics.f1_hi", "role": "bound", "value": 0.962},
+                {"source": "s.json", "category": "generic", "key": "dataset.total_windows", "role": "primary", "value": 113391},
+            ]
+        }
+        tex = "\n".join(
+            [
+                r"\section{Related Work}",
+                r"\begin{table}\begin{tabular}{lc}",
+                r"ExternalStudy2024 & 0.745 \\",
+                r"\end{tabular}\end{table}",
+                r"\section{Experimental Setup}",
+                r"Evaluated on GMDCSA-24 under Windows build 26300 with lr $1.5 \times 10^{-4}$.",
+                r"\section{Results}",
+                r"Across 113,391 windows, F1 ranged 0.912--0.962---8 frames per clip.",
+                r"\begin{table}\begin{tabular}{lcc}",
+                r"\textbf{Protocol / Split} & \textbf{Acc. (\%)} & \textbf{95\% CI} \\",
+                r"Ryu \& Jung & 0.912 & 0.962 \\",
+                r"\end{tabular}\end{table}",
+            ]
+        )
+        conds = audit_claims.extract_conditions_from_facts(facts)
+        self.assertEqual(conds, ["Ryu & Jung"])
+        rep = audit_claims.check_tex_against_facts(tex, facts, check_scalars=True, conditions=conds)
+        self.assertEqual(rep["unmatched_scalars"], [])
+        self.assertEqual(rep["unknown_conditions"], [])
+
+    def test_verify_fact_hashes_cross_platform_backslash_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sub"
+            sub.mkdir()
+            f = sub / "m.json"
+            f.write_text("{}", encoding="utf-8")
+            digest = audit_claims._sha256_file(f)
+            rep = audit_claims.verify_fact_hashes({"source_hashes": {r"sub\m.json": digest}}, base_dir=root)
+            self.assertTrue(rep["passed"])
 
 
 if __name__ == "__main__":

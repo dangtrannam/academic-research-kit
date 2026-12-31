@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: dangtrannam
-  version: "1.2.0"
+  version: "1.4.0"
 ---
 
 # Paper Literature & Provenance
@@ -39,9 +39,10 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
    4. Confirm the specific claim you intend to cite actually appears in the paper text or abstract.
    5. Add the entry to `.bib`; if any step fails, insert `[CITATION NEEDED]` or `\cite{PLACEHOLDER_authorYear_verify}` and surface it explicitly.
 4. **Synthesize matrix and provenance.** Build the competitor comparison matrix and `outputs/<slug>.provenance.md` using [provenance-and-matrix-template.md](./references/provenance-and-matrix-template.md).
-5. **Validate `.bib` statically.** Run:
+5. **Validate `.bib` statically and verify live metadata.** Run offline syntax validation first, then live 3-layer verification (`arXiv ID -> CrossRef DOI -> OpenAlex title`) to detect fabricated, mismatched, or retracted entries:
    ```bash
    python scripts/fetch_bib.py check-bib <refs.bib>
+   python scripts/fetch_bib.py verify-bib <refs.bib> --fail-on-hallucinated
    ```
 
 ## Script Usage (`fetch_bib.py`)
@@ -52,9 +53,10 @@ Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scrip
 - Fetch version-pinned arXiv BibTeX: `scripts/fetch_bib.py arxiv-bib 2503.06938v1 2506.17332v1`
 - Fetch BibTeX for one or more DOIs (CrossRef primary with retraction/`update-to` warnings, content-negotiation fallback): `scripts/fetch_bib.py doi 10.1109/ACCESS.2021.3058219 --delay 0.5`
 - Validate `.bib` file offline: `scripts/fetch_bib.py check-bib papers/<slug>/references.bib`
+- Live 3-layer citation verification (`VERIFIED` / `SUSPICIOUS` / `HALLUCINATED` / `BLOCKED`): `scripts/fetch_bib.py verify-bib papers/<slug>/references.bib --delay 0.35 --fail-on-hallucinated`
 
 ## Definition of Done
 
 - All planned search rounds executed or honest `blocked`/`unverified` gaps logged in `outputs/<slug>.provenance.md`.
 - Competitor matrix distinguishes verified metrics, evaluation protocols, and caveats per source.
-- Target `.bib` passes `fetch_bib.py check-bib` with zero errors (no duplicate keys, unbalanced braces, missing core fields, or unflagged placeholders).
+- Target `.bib` passes `fetch_bib.py check-bib` with zero errors and `fetch_bib.py verify-bib` with zero `HALLUCINATED` entries (any network/rate-limit `BLOCKED` entries logged honestly).

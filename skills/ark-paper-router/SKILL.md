@@ -13,7 +13,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux"
 metadata:
   author: dangtrannam
-  version: "1.2.0"
+  version: "1.4.0"
 ---
 
 # Paper Router
@@ -31,16 +31,21 @@ Classify the user's current paper-writing stage, confirm or reuse the topic slug
 
 | Paper stage or user intent | Owning skill | Primary inputs | Primary outputs | Gate to advance |
 |---|---|---|---|---|
-| Stage 0 topic discovery, arXiv/Semantic Scholar impact & citation-graph exploration, initial gap/slug brief | `ark-paper-init` | Research idea, seed keywords, or seed paper IDs | `outputs/.plans/<slug>.md` (research brief, seed papers, proposed `<slug>`) | Proposed `<slug>`, target venue, and verified seed papers recorded |
-| Related-work search, citation verification, BibTeX generation, competitor comparison matrix | `ark-paper-lit` | Seed references, search queries, topic slug | Verified `.bib`, `outputs/<slug>-lit-matrix.md`, `outputs/<slug>.provenance.md` | `fetch_bib.py check-bib` passes; coverage status recorded honestly |
-| Claims-to-experiments map, local GPU/Docker runs, Wilson CIs, McNemar tests, experiment log | `ark-paper-exp` | Training/eval scripts, environment confirmation | Raw result JSONs, `outputs/.drafts/<slug>-experiment-log.md`, computed CIs/tests | Every claim maps to an artifact; stats computed programmatically |
-| Drafting or revising LaTeX sections from verified notes, `.bib`, and experiment log | `ark-paper-draft` | Venue profile, verified `.bib`, `outputs/.drafts/<slug>-experiment-log.md`, `outputs/<slug>-facts.json`, figures | `papers/<slug>/` LaTeX manuscript | Target sections drafted and compiled; ready for audit and review |
-| Extracting `facts.json` (feeding `ark-paper-draft`) and reconciling `.tex` numbers/methods against repo JSON/MLflow/code | `ark-paper-audit` | JSON/code artifacts, `.tex` or `.md` draft | `outputs/<slug>-facts.json`, `outputs/<slug>-audit.md` | Zero unresolved mismatches or placeholders |
-| Mechanical LaTeX scan, evidence notes, 3-reviewer + Area Chair adversarial firewall | `ark-paper-review` | Compiled/uncompiled `.tex`, `outputs/<slug>-facts.json` | `outputs/.drafts/<slug>-review-evidence.md`, `outputs/<slug>-review.md` | Mechanical issues triaged; critical flaws addressed or routed back |
+| Stage 0 topic discovery, OpenAlex/arXiv/S2 exploration, heuristic novelty pre-screen, Best-of-3 framing | `ark-paper-init` | Research idea, seed keywords, or seed paper IDs | `outputs/.plans/<slug>.md` (brief, Best-of-3 framing, seed papers, `<slug>`) | Proposed `<slug>`, target venue, and verified seed papers recorded |
+| Related-work search, 3-layer live citation verification, BibTeX generation, competitor matrix | `ark-paper-lit` | Seed references, search queries, topic slug | Verified `.bib`, `outputs/<slug>-lit-matrix.md`, `outputs/<slug>.provenance.md` | `check-bib` and `verify-bib` pass; coverage status recorded honestly |
+| Claims/conditions contract, 3-phase offline Docker or local runs, `exp_harness.py`, CIs/tests | `ark-paper-exp` | Training/eval scripts, environment confirmation | `outputs/<slug>/runs/<run-id>/` or flat JSONs, `outputs/.drafts/<slug>-experiment-log.md` | Claims map to artifacts; stats & `PaperMode` gate verified |
+| Drafting or revising LaTeX sections and tri-modal figure checks from verified bridges | `ark-paper-draft` | Venue profile, verified `.bib`, experiment log, `outputs/<slug>-facts.json`, figures | `papers/<slug>/` LaTeX manuscript | Target sections drafted and compiled; figures pass tri-modal check |
+| Extracting hash-tracked JSON/CSV `facts.json` and reconciling `.tex` percentages, scalars, and conditions | `ark-paper-audit` | JSON/CSV/code artifacts, `.tex` or `.md` draft | `outputs/<slug>-facts.json`, `outputs/<slug>-audit.md` | `verify-hashes` and `check-tex` report zero unresolved mismatches |
+| Mechanical LaTeX scan (`hygiene`/`assets`/`sections`/syntax/citations/overlap), 3-reviewer firewall + scorecard | `ark-paper-review` | Compiled/uncompiled `.tex`, `outputs/<slug>-facts.json` | `outputs/.drafts/<slug>-review-evidence.md`, `outputs/<slug>-review.md`, optional `outputs/<slug>-lessons.md` | Mechanical errors fixed; critical flaws addressed or routed back |
+
+## Subscription-Native Co-Pilot Collaboration Modes
+
+All stages run natively inside the host coding agent session (Claude Code / Antigravity) with zero external LLM API keys:
+- **`co-pilot` (default):** Pause for human confirmation at Stage 0 scope lock (`outputs/.plans/<slug>.md`), experiment environment pre-flight, and pre-submission review triage.
+- **`gate-only`:** Advance across stages automatically while deterministic CLI gates pass; pause only on critical blockers (`BLOCKED` APIs, unconfirmed compute/Docker execution, `audit_claims.py` mismatches, or a `PaperMode` downgrade).
+- **`step-by-step`:** Pause for explicit user review at every single stage handoff.
 
 ## Iterative Workflow and Artifact Layout
-
-The typical lifecycle flows forward and loops back when audits or simulated reviews expose gaps:
 
 ```text
 ark-paper-router -> [ark-paper-init] -> ark-paper-lit -> ark-paper-exp (+ extract-facts) -> ark-paper-draft -> ark-paper-audit -> ark-paper-review
@@ -51,14 +56,15 @@ ark-paper-router -> [ark-paper-init] -> ark-paper-lit -> ark-paper-exp (+ extrac
 Keep every run scoped by a short lowercase hyphenated `<slug>` (e.g., `graph-protocol-eval`):
 - Plans and task ledgers: `outputs/.plans/<slug>.md`
 - Draft notes and review evidence: `outputs/.drafts/<slug>-*.md`
-- Reports, audits, matrices, reviews: `outputs/<slug>*.md`
+- Multi-run experiment directories (recommended for new runs; flat folders stay supported): `outputs/<slug>/runs/<run-id>/`
+- Reports, audits, matrices, reviews, and optional post-paper lessons: `outputs/<slug>*.md`
 - Literature provenance sidecar: `outputs/<slug>.provenance.md`
 - LaTeX manuscript directory: `papers/<slug>/`
 
 ## Handoff Checklist
 
 Before finishing routing, state clearly:
-1. Selected owning skill and exact next action.
+1. Selected owning skill, active collaboration mode (`co-pilot`, `gate-only`, or `step-by-step`), and exact next action.
 2. Active `<slug>` and target venue profile (e.g., `IEEEtran-conf`, `IEEEtran-journal`, `Springer`, or `ML-conf`).
 3. Existing verified artifacts to pass forward so the owner does not repeat completed gates.
 4. Any missing material decision or blocked prerequisite (such as unconfirmed execution environment or missing source files).
