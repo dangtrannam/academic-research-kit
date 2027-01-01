@@ -1,6 +1,6 @@
 {
   "name": "academic-research-kit",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Artifact-verified academic paper workflow plugin: literature provenance, statistical CIs/tests, claim-to-JSON auditing, LaTeX drafting, and adversarial pre-submission review.",
   "author": {
     "name": "dangtrannam",

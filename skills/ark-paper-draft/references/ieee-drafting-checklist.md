@@ -31,6 +31,7 @@
 - [ ] Underscores outside math mode and file/cite arguments are escaped (`\_`).
 - [ ] Escape `%` after digits (`\%`) and put `<`/`>` in math mode (`$<$`, `$>$`) under default OT1 encoding.
 - [ ] Table consistency: one model/configuration per row (never merge metrics from two arms into one row) and symmetric metric columns across datasets with class ratios disclosed.
+- [ ] Punctuation hygiene: avoid em-dashes (`---` / `—`) in narrative paragraphs (use commas, colons, semicolons, or parentheses instead), and use a single `-` (not `---`) for missing/N/A cells in tables and charts.
 - [ ] All figures use vector PDF (plots/diagrams) or high-DPI PNG (montages/frames) with standalone captions.
 - [ ] Pre-handoff compile gate: full `pdflatex -> bibtex -> pdflatex -> pdflatex` exits clean, page count fits `venue-profiles.md`, no `Overfull \hbox >= 10 pt`, and figures/pages pass a visual inspection.
 - [ ] Page budget trimmed via concise prose, `@IEEEtranBSTCTL` (`bstctl.bib` + `\bstctlcite` to suppress verbose URLs or force `et al.` without deleting `.bib` provenance), or appendix moves—never via smaller fonts or narrower margins.

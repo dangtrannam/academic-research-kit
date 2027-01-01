@@ -35,6 +35,7 @@ REF_RE = re.compile(r"\\(?:eq|c|C|auto|page)?ref\*?\{([^}]+)\}")
 PLACEHOLDER_RE = re.compile(r"(\[CITATION\s+NEEDED\]|\bTODO\b|\bTBD\b|\bPLACEHOLDER\b)", re.IGNORECASE)
 THINK_TAG_RE = re.compile(r"<\s*/?\s*think\s*>", re.IGNORECASE)
 AGENT_TRACE_LINE_RE = re.compile(r"^\s*(?:%\s*)?\[(?:thinking|plan|tool|acpx|client|done)\]", re.IGNORECASE)
+EM_DASH_RE = re.compile(r"(?<!-)---(?!-)|\u2014|\\textemdash\b")
 BOILERPLATE_PATTERNS = (
     (re.compile(r"\[\s*(?:INSERT|TODO|PLACEHOLDER)\b[^\]]*\]", re.IGNORECASE), "template bracket placeholder"),
     (re.compile(r"\blorem\s+ipsum\b", re.IGNORECASE), "'lorem ipsum' placeholder prose"),
@@ -691,6 +692,7 @@ def check_logs(
 
     for lg in logs:
         is_blg = lg.lower().endswith(".blg")
+        output_overfull_count = 0
         for i, raw in enumerate(read_lines(lg), 1):
             line = raw.rstrip("\r\n")
             if is_blg:
@@ -706,6 +708,9 @@ def check_logs(
                 if mo and float(mo.group(1)) >= max_overfull_pt:
                     width = mo.group(1)
                     tail = mo.group(2).strip()[:100]
+                    if r"while \output is active" in tail:
+                        output_overfull_count += 1
+                        continue
                     flag(
                         results,
                         lg,
@@ -729,6 +734,15 @@ def check_logs(
                 mp = LOG_PKG_RE.match(line)
                 if mp:
                     flag(results, lg, i, "logs", f"{mp.group(1)} warning: {mp.group(2).strip()[:140]}")
+        if output_overfull_count:
+            flag(
+                results,
+                lg,
+                0,
+                "logs",
+                f"Grouped {output_overfull_count} class-level \\output Overfull \\hbox notice(s) >= {max_overfull_pt:g}pt (e.g., ieeeaccess banner rule)",
+                severity="info",
+            )
 
 
 def check_hygiene(parsed, results):
@@ -759,6 +773,7 @@ def check_hygiene(parsed, results):
                     severity="error",
                 )
 
+        math_lines = _math_lines(clean_lines)
         for lineno, line in enumerate(clean_lines, 1):
             for rx, label in BOILERPLATE_PATTERNS:
                 m_bp = rx.search(line)
@@ -771,6 +786,18 @@ def check_hygiene(parsed, results):
                         f"Unremoved {label}: '{m_bp.group(0)}'",
                         line,
                         severity="error",
+                    )
+            if lineno not in math_lines:
+                masked_line = _mask_percent_safe_spans(line)
+                if EM_DASH_RE.search(masked_line):
+                    flag(
+                        results,
+                        path,
+                        lineno,
+                        "hygiene",
+                        "Em-dash ('---' / '—') in manuscript prose or table cell; prefer commas/colons/parentheses in prose and '-' in tables",
+                        line,
+                        severity="warning",
                     )
 
 

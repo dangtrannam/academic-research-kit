@@ -596,6 +596,7 @@ def check_tex_against_facts(
     check_scalars=False,
     scalar_tolerance=0.02,
     conditions=None,
+    strict_sections_only=False,
 ):
     """Scan .tex/.md text for placeholders, percentages, and optional strict-section scalars/conditions."""
     facts = facts_payload.get("facts") or []
@@ -646,42 +647,46 @@ def check_tex_against_facts(
                 }
             )
 
-        for m in PCT_RE.finditer(line):
-            val_str = m.group(1) if m.group(1) is not None else m.group(2)
-            val = float(val_str)
-            preferred_role, allowed_roles = _resolve_pct_roles(line, m, include_bounds)
+        pct_zone = "strict" if in_strict_zone else "lenient"
+        if not strict_sections_only or in_strict_zone:
+            for m in PCT_RE.finditer(line):
+                val_str = m.group(1) if m.group(1) is not None else m.group(2)
+                val = float(val_str)
+                preferred_role, allowed_roles = _resolve_pct_roles(line, m, include_bounds)
 
-            hits = []
-            for f in pct_facts:
-                role = f.get("role") or _fact_role(f.get("key", ""))
-                if role not in allowed_roles:
-                    continue
-                diff = abs(val - float(f["pct"]))
-                if diff <= tolerance:
-                    hits.append(
-                        {
-                            "key": f["key"],
-                            "role": role,
-                            "fact_pct": round(float(f["pct"]), 4),
-                            "diff": round(diff, 4),
-                            "source": f["source"],
-                        }
+                hits = []
+                for f in pct_facts:
+                    role = f.get("role") or _fact_role(f.get("key", ""))
+                    if role not in allowed_roles:
+                        continue
+                    diff = abs(val - float(f["pct"]))
+                    if diff <= tolerance:
+                        hits.append(
+                            {
+                                "key": f["key"],
+                                "role": role,
+                                "fact_pct": round(float(f["pct"]), 4),
+                                "diff": round(diff, 4),
+                                "source": f["source"],
+                            }
+                        )
+                entry = {
+                    "file": source_name,
+                    "line": lineno,
+                    "zone": pct_zone,
+                    "section": active_section,
+                    "claimed_pct": val,
+                    "raw": m.group(0),
+                    "snippet": line.strip()[:160],
+                }
+                if hits:
+                    entry["matches"] = sorted(
+                        hits,
+                        key=lambda x: (0 if x["role"] == preferred_role else 1, x["diff"]),
                     )
-            entry = {
-                "file": source_name,
-                "line": lineno,
-                "claimed_pct": val,
-                "raw": m.group(0),
-                "snippet": line.strip()[:160],
-            }
-            if hits:
-                entry["matches"] = sorted(
-                    hits,
-                    key=lambda x: (0 if x["role"] == preferred_role else 1, x["diff"]),
-                )
-                matched.append(entry)
-            else:
-                unmatched.append(entry)
+                    matched.append(entry)
+                else:
+                    unmatched.append(entry)
 
         if check_scalars and in_strict_zone and math_depth == 0:
             masked_line = _mask_non_claim_latex(line)
@@ -878,6 +883,7 @@ def cmd_check_tex(args):
         check_scalars=args.check_scalars,
         scalar_tolerance=args.scalar_tolerance,
         conditions=cond_list or None,
+        strict_sections_only=args.strict_sections_only,
     )
 
     if args.json:
@@ -888,10 +894,12 @@ def cmd_check_tex(args):
             extra_msg += f", {len(report.get('unmatched_scalars', []))} unmatched scalar(s)"
         if cond_list:
             extra_msg += f", {len(report.get('unknown_conditions', []))} unknown condition(s)"
+        strict_u = sum(1 for u in report["unmatched"] if u.get("zone") == "strict")
+        lenient_u = len(report["unmatched"]) - strict_u
         print(
             f"Audit {tex_path}: {len(report['errors'])} placeholder(s), "
             f"{len(report['matched'])} matched % claim(s), "
-            f"{len(report['unmatched'])} unmatched % claim(s){extra_msg}"
+            f"{len(report['unmatched'])} unmatched % claim(s) ({strict_u} strict, {lenient_u} lenient){extra_msg}"
         )
         for err in report["errors"]:
             print(f"ERROR line {err['line']}: unresolved marker '{err['marker']}' | {err['snippet']}")
@@ -903,8 +911,9 @@ def cmd_check_tex(args):
                 f"({top['fact_pct']:.2f}%, diff={top['diff']:.2f})"
             )
         for u in report["unmatched"]:
+            zone = u.get("zone", "lenient")
             print(
-                f"UNMATCHED line {u['line']}: {u['raw']} (verify citation or artifact) | {u['snippet']}"
+                f"UNMATCHED [{zone}] line {u['line']}: {u['raw']} (verify citation or artifact) | {u['snippet']}"
             )
         for us in report.get("unmatched_scalars") or []:
             print(
@@ -994,6 +1003,11 @@ def build_parser():
         "--conditions-from-facts",
         action="store_true",
         help="Auto-populate condition whitelist from extracted facts keys",
+    )
+    p_ct.add_argument(
+        "--strict-sections-only",
+        action="store_true",
+        help="Restrict percentage reconciliation to strict sections (Results/Experiments/Ablations) and strict tables",
     )
     p_ct.add_argument("--strict", action="store_true", help="Exit non-zero if any percentage is unmatched")
     p_ct.add_argument("--json", action="store_true")

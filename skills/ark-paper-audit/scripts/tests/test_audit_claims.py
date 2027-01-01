@@ -427,6 +427,32 @@ class TestAuditClaims(unittest.TestCase):
             rep = audit_claims.verify_fact_hashes({"source_hashes": {r"sub\m.json": digest}}, base_dir=root)
             self.assertTrue(rep["passed"])
 
+    def test_check_tex_tags_unmatched_pct_zones_and_strict_sections_only(self):
+        facts = {
+            "facts": [
+                {"source": "eval.json", "category": "evaluation", "key": "eval.cv3.accuracy", "value": 0.8859, "pct": 88.59}
+            ]
+        }
+        tex = "\n".join(
+            [
+                r"\section{Related Work}",
+                r"Prior work reported 98.18\% accuracy on a 70/30 split.",
+                r"\section{Results}",
+                r"Our model reaches 88.59\% accuracy, beating a phantom 77.77\% figure.",
+            ]
+        )
+        rep_all = audit_claims.check_tex_against_facts(tex, facts, tolerance=0.05)
+        self.assertEqual(len(rep_all["matched"]), 1)
+        self.assertEqual(rep_all["matched"][0]["zone"], "strict")
+        by_val = {u["claimed_pct"]: u["zone"] for u in rep_all["unmatched"]}
+        self.assertEqual(by_val, {98.18: "lenient", 77.77: "strict"})
+
+        rep_strict = audit_claims.check_tex_against_facts(
+            tex, facts, tolerance=0.05, strict_sections_only=True
+        )
+        self.assertEqual(len(rep_strict["matched"]), 1)
+        self.assertEqual([u["claimed_pct"] for u in rep_strict["unmatched"]], [77.77])
+
 
 if __name__ == "__main__":
     unittest.main()

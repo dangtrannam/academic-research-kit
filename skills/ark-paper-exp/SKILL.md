@@ -14,7 +14,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: dangtrannam
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Paper Experiments & Statistical Analysis
@@ -34,8 +34,9 @@ Connect every paper claim to a controlled experiment, enforce leakage-free and n
    - **Phase 1 (Data):** pre-fetch datasets and pretrained weights with network ON.
    - **Phase 2 (Exec):** run training and evaluation with `docker run --network none` so evaluation cannot silently pull external assets.
 3. **Enforce leakage, harness, and reproducibility discipline.**
-   - Audit per-dataset split disjointness granularity (subject, room, camera, or sequence) and inherited HPO validation-split provenance.
+   - **Pre-GPU leakage and factor-bundling gate:** Before launching multi-seed training, verify (i) per-dataset split disjointness granularity (subject, room, camera, or sequence), (ii) zero hyperparameters carried over from a legacy or leaky validation split (otherwise replace with a pre-specified clean recipe or verify zero optimistic selection bias via strictly-nested inner-CV before claiming leakage-free training), and (iii) if a proposed method changes >=2 structural factors together, either schedule a factor-isolation ablation or explicitly restrict the claim to the composite arm.
    - Import immutable `[exp_harness.py](./scripts/exp_harness.py)` (`ExperimentHarness`, treated as a read-only trust boundary) to flush partial results at `stop_fraction * time_budget_sec`, abort cleanly on `NaN`/`Inf` divergence, and write atomic `results.json` + `hardware_profile.json` under `outputs/<slug>/runs/<run-id>/` (existing flat JSON directories remain valid).
+   - Prefer invoking `compute_stats.py` via CLI or resolving `ark-paper-exp/scripts` dynamically (via environment variable or glob) rather than hardcoding a single relative plugin directory path inside project scripts.
    - Log sensitivity-matched operating points alongside fixed thresholds, save per-sample predictions on every split, benchmark both `1T` (`intra_op=1`) and multi-thread CPU latency alongside end-to-end preprocessing, disable OS background power throttling (e.g., Windows EcoQoS), and log negative ablations honestly.
 4. **Compute uncertainty via `[compute_stats.py](./scripts/compute_stats.py)` and check the `PaperMode` Readiness Gate.** Apply Holm-Bonferroni across multi-pair tests and report `median` / `IQR` alongside `mean ± SD` on skewed seeds. If critical deficiencies remain (`MISSING_BASELINE`, `INSUFFICIENT_SEEDS`, `SYNTHETIC_DATA_FALLBACK`, `IDENTICAL_CONDITIONS`), downgrade `PaperMode` honestly (`FULL_PAPER` -> `PRELIMINARY_STUDY` / `NEGATIVE_RESULT` / `TECHNICAL_REPORT`) in `outputs/.drafts/<slug>-experiment-log.md`.
 

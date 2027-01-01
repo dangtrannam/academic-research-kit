@@ -458,6 +458,53 @@ class TestFetchBib(unittest.TestCase):
         self.assertEqual(rep["hallucinated"], 0)
         self.assertEqual(rep["blocked"], 1)
 
+    def test_verify_bib_check_published_surfaces_peer_reviewed_doi(self):
+        bib = """
+        @article{Zahan2025_250306938v1,
+          author = {Jane Zahan},
+          title = {Modeling Human Skeleton Joint Dynamics for Fall Detection},
+          journal = {arXiv preprint arXiv:2503.06938v1},
+          year = {2025},
+          eprint = {2503.06938v1}
+        }
+        """
+        calls = []
+
+        def fake_get(url, headers=None, timeout=20):
+            calls.append(url)
+            if "arxiv.org" in url:
+                return SAMPLE_ATOM
+            return json.dumps(
+                {
+                    "results": [
+                        {
+                            "display_name": "Modeling Human Skeleton Joint Dynamics for Fall Detection",
+                            "doi": "https://doi.org/10.48550/arxiv.2503.06938",
+                            "primary_location": {"source": {"display_name": "arXiv"}},
+                        },
+                        {
+                            "display_name": "Modeling Human Skeleton Joint Dynamics for Fall Detection",
+                            "doi": "https://doi.org/10.1007/978-3-032-37023-5_7",
+                            "primary_location": {"source": {"display_name": "Computer Vision - ECCV 2026"}},
+                        },
+                    ]
+                }
+            ).encode("utf-8")
+
+        with mock.patch.object(fetch_bib, "_http_get", side_effect=fake_get):
+            rep_off = fetch_bib.verify_bib_text(bib, delay=0.0, check_published=False)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(rep_off["entries"][0]["status"], "VERIFIED")
+            self.assertNotIn("published_doi", rep_off["entries"][0])
+
+            calls.clear()
+            rep_on = fetch_bib.verify_bib_text(bib, delay=0.0, check_published=True)
+            self.assertEqual(len(calls), 2)
+            rec = rep_on["entries"][0]
+            self.assertEqual(rec["status"], "VERIFIED")
+            self.assertEqual(rec["published_doi"], "10.1007/978-3-032-37023-5_7")
+            self.assertTrue(any("Published DOI available: 10.1007/978-3-032-37023-5_7" in a for a in rec["alerts"]))
+
 
 if __name__ == "__main__":
     unittest.main()

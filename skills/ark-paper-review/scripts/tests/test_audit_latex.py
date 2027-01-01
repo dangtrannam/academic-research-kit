@@ -440,6 +440,49 @@ class TestAuditLatex(unittest.TestCase):
             todo_flags = [f for f in rep_all["flags"] if "TODO" in f["message"]]
             self.assertEqual(len(todo_flags), 1)
 
+    def test_logs_groups_class_level_output_overfull_while_keeping_body_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tex_p = root / "paper.tex"
+            tex_p.write_text(r"\section{Intro}", encoding="utf-8")
+            (root / "paper.log").write_text(
+                "\n".join(
+                    [
+                        r"Overfull \hbox (505.12177pt too wide) has occurred while \output is active",
+                        r"Overfull \hbox (505.12177pt too wide) has occurred while \output is active",
+                        r"Overfull \hbox (14.25pt too wide) in paragraph at lines 42--45",
+                        r"Overfull \hbox (505.12177pt too wide) has occurred while \output is active",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rep = audit_latex.run_audit("logs", [str(tex_p)], venue="ieee", max_overfull_pt=10.0)
+            infos = [f for f in rep["flags"] if f["severity"] == "info"]
+            warns = [f for f in rep["flags"] if f["severity"] == "warning"]
+            self.assertEqual(len(infos), 1)
+            self.assertIn("Grouped 3 class-level", infos[0]["message"])
+            self.assertEqual(len(warns), 1)
+            self.assertIn("14.25pt", warns[0]["message"])
+
+    def test_hygiene_flags_em_dash_in_prose_and_tables_as_warning(self):
+        tex = "\n".join(
+            [
+                "% ---- comment banner ignored ----",
+                "Numeric ranges 15.0--30.0 and single - in table stay clean.",
+                "Prose em-dash---should warn.",
+                "Table cell & --- \\\\",
+                "Unicode em-dash \u2014 should also warn.",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "style.tex"
+            p.write_text(tex, encoding="utf-8")
+            rep = audit_latex.run_audit("hygiene", [str(p)], venue="ieee")
+            self.assertEqual(len(rep["flags"]), 3)
+            self.assertTrue(all(f["severity"] == "warning" for f in rep["flags"]))
+            self.assertEqual([f["line"] for f in rep["flags"]], [3, 4, 5])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: dangtrannam
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Paper Review & Adversarial Firewall

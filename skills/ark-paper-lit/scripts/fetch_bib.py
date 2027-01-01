@@ -22,7 +22,7 @@ ATOM_NS = {
     "arxiv": "http://arxiv.org/schemas/atom",
     "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
 }
-USER_AGENT = "AcademicResearchKit/1.4 (https://github.com/dangtrannam/academic-research-kit)"
+USER_AGENT = "AcademicResearchKit/1.5 (https://github.com/dangtrannam/academic-research-kit)"
 PLACEHOLDER_KEY_RE = re.compile(r"(?:PLACEHOLDER|TODO|TBD|VERIFY)", re.IGNORECASE)
 WITHDRAWN_SUMMARY_RE = re.compile(r"\b(?:withdrawn|retracted)\b", re.IGNORECASE)
 WITHDRAWN_COMMENT_RE = re.compile(r"\b(?:withdrawn|retracted|misleading\s+results?)\b", re.IGNORECASE)
@@ -640,6 +640,50 @@ def _verify_via_openalex_title(title, delay=0.0):
     return best
 
 
+def _lookup_published_doi_via_openalex(title, delay=0.0):
+    """Search OpenAlex by title for a peer-reviewed non-arXiv DOI matching an arXiv entry."""
+    if not title:
+        return None
+    if delay > 0:
+        time.sleep(delay)
+    params = {"search": title, "per-page": "3"}
+    email = os.environ.get("OPENALEX_EMAIL", "").strip()
+    api_key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    if email:
+        params["mailto"] = email
+    if api_key:
+        params["api_key"] = api_key
+    url = "https://api.openalex.org/works?" + urllib.parse.urlencode(params)
+    try:
+        raw = _http_get(url, headers={"Accept": "application/json"})
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return None
+
+    best_match = None
+    best_sim = 0.0
+    for item in payload.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        raw_doi = str(item.get("doi") or "").strip()
+        if not raw_doi:
+            continue
+        doi_clean = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", raw_doi, flags=re.IGNORECASE).strip()
+        if not doi_clean or "10.48550/arxiv." in doi_clean.lower():
+            continue
+        cand_title = re.sub(r"\s+", " ", (item.get("display_name") or item.get("title") or "").strip())
+        sim = title_similarity(title, cand_title)
+        if sim >= 0.85 and sim > best_sim:
+            best_sim = sim
+            loc = item.get("primary_location") or {}
+            src = loc.get("source") if isinstance(loc, dict) else None
+            venue = ""
+            if isinstance(src, dict) and src.get("display_name"):
+                venue = str(src["display_name"]).strip()
+            best_match = {"doi": doi_clean, "venue": venue, "sim": sim}
+    return best_match
+
+
 def _verification_result(
     line_no,
     key,
@@ -687,7 +731,7 @@ def _evaluate_id_lookup(
     return True, None
 
 
-def verify_bib_entry(entry_tuple, delay=0.35):
+def verify_bib_entry(entry_tuple, delay=0.35, check_published=False):
     """Run 3-layer live metadata verification (arXiv ID -> CrossRef DOI -> OpenAlex title)."""
     line_no, entry_type, key, body, balanced_ok = entry_tuple
     if entry_type in SKIP_ENTRY_TYPES:
@@ -810,7 +854,14 @@ def verify_bib_entry(entry_tuple, delay=0.35):
         )
     )
     status = "VERIFIED" if (sim_val >= 0.80 and not has_critical_alert) else "SUSPICIOUS"
-    return _verification_result(
+    pub_doi = None
+    if check_published and chosen.get("method") == "arxiv_id" and claimed_title:
+        pub = _lookup_published_doi_via_openalex(claimed_title, delay=delay)
+        if pub:
+            pub_doi = pub["doi"]
+            venue_suffix = f" ({pub['venue']})" if pub.get("venue") else ""
+            alerts.append(f"Published DOI available: {pub_doi}{venue_suffix}")
+    rec = _verification_result(
         line_no,
         key,
         status,
@@ -820,9 +871,12 @@ def verify_bib_entry(entry_tuple, delay=0.35):
         matched_year=matched_year,
         alerts=alerts,
     )
+    if pub_doi:
+        rec["published_doi"] = pub_doi
+    return rec
 
 
-def verify_bib_text(text, delay=0.35):
+def verify_bib_text(text, delay=0.35, check_published=False):
     """Run live 3-layer verification over all entries in a .bib text string."""
     raw_entries = _split_bib_entries(text)
     results = []
@@ -832,7 +886,7 @@ def verify_bib_text(text, delay=0.35):
         entry_delay = 0.0 if (first_live or entry_tuple[1] in SKIP_ENTRY_TYPES) else delay
         if entry_tuple[1] not in SKIP_ENTRY_TYPES:
             first_live = False
-        rec = verify_bib_entry(entry_tuple, delay=entry_delay)
+        rec = verify_bib_entry(entry_tuple, delay=entry_delay, check_published=check_published)
         results.append(rec)
         counts[rec["status"]] = counts.get(rec["status"], 0) + 1
 
@@ -1056,7 +1110,7 @@ def cmd_verify_bib(args):
         print(f"File not found: {bib_path}", file=sys.stderr)
         return 2
     text = bib_path.read_text(encoding="utf-8", errors="replace")
-    report = verify_bib_text(text, delay=args.delay)
+    report = verify_bib_text(text, delay=args.delay, check_published=args.check_published)
     report["file"] = str(bib_path)
     exit_code = 1 if (args.fail_on_hallucinated and report["hallucinated"] > 0) else 0
 
@@ -1122,6 +1176,11 @@ def build_parser():
     )
     p_vbib.add_argument("bib_file", help="Path to .bib file")
     p_vbib.add_argument("--delay", type=float, default=0.35, help="Polite inter-entry delay seconds (default 0.35)")
+    p_vbib.add_argument(
+        "--check-published",
+        action="store_true",
+        help="For verified arXiv entries, query OpenAlex to surface any peer-reviewed published DOI",
+    )
     p_vbib.add_argument("--fail-on-hallucinated", action="store_true", help="Exit 1 when hallucinated > 0")
     p_vbib.add_argument("--json", action="store_true")
     return ap

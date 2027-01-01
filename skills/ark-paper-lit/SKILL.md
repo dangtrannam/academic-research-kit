@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux; Python 3.10+ (stdlib only)"
 metadata:
   author: dangtrannam
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Paper Literature & Provenance
@@ -35,7 +35,7 @@ Discover primary sources across iterative search rounds, fetch verifiable BibTeX
 3. **Verify every citation (5-step rule).** Never write BibTeX from memory. For each cited work:
    1. Search via arXiv / CrossRef / Semantic Scholar or `[fetch_bib.py](./scripts/fetch_bib.py)`.
    2. Confirm existence in at least 2 independent sources when possible.
-   3. Retrieve BibTeX programmatically (`arxiv-bib` or `doi`). Inspect stderr `% NOTE` lines for `journal_ref` or conference-acceptance `comment` notices on arXiv records and promote accepted papers to their canonical DOI or `@inproceedings` entry.
+   3. **Published-first retrieval:** Prefer peer-reviewed publisher DOIs (`fetch_bib.py doi`) over arXiv preprints. When starting from an arXiv ID, inspect stderr `% NOTE` lines and run `fetch_bib.py verify-bib <refs.bib> --check-published` (CrossRef/OpenAlex lookup) to promote published works to their canonical DOI (`@article`/`@inproceedings`). Retain arXiv entries only when no peer-reviewed version exists, and label them explicitly as preprints when comparing metrics.
    4. Confirm the specific claim you intend to cite actually appears in the paper text or abstract.
    5. Add the entry to `.bib`; if any step fails, insert `[CITATION NEEDED]` or `\cite{PLACEHOLDER_authorYear_verify}` and surface it explicitly.
 4. **Synthesize matrix and provenance.** Build the competitor comparison matrix and `outputs/<slug>.provenance.md` using [provenance-and-matrix-template.md](./references/provenance-and-matrix-template.md).
@@ -53,7 +53,7 @@ Pure Python 3 standard library; runs on Windows, macOS, and Linux (invoke `scrip
 - Fetch version-pinned arXiv BibTeX: `scripts/fetch_bib.py arxiv-bib 2503.06938v1 2506.17332v1`
 - Fetch BibTeX for one or more DOIs (CrossRef primary with retraction/`update-to` warnings, content-negotiation fallback): `scripts/fetch_bib.py doi 10.1109/ACCESS.2021.3058219 --delay 0.5`
 - Validate `.bib` file offline: `scripts/fetch_bib.py check-bib papers/<slug>/references.bib`
-- Live 3-layer citation verification (`VERIFIED` / `SUSPICIOUS` / `HALLUCINATED` / `BLOCKED`): `scripts/fetch_bib.py verify-bib papers/<slug>/references.bib --delay 0.35 --fail-on-hallucinated`
+- Live 3-layer citation verification (`VERIFIED` / `SUSPICIOUS` / `HALLUCINATED` / `BLOCKED`) with optional published-DOI upgrade check for arXiv entries: `scripts/fetch_bib.py verify-bib papers/<slug>/references.bib --delay 0.35 --check-published --fail-on-hallucinated`
 
 ## Definition of Done
 

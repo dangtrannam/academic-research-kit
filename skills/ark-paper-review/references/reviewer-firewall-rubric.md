@@ -35,6 +35,8 @@ Score each dimension `1–10` with an explicit evidence link (`section/table/fil
 - [ ] **Generalization wording trap:** Does the paper distinguish *within-dataset cross-benchmark consistency* from *unseen zero-shot cross-dataset transfer*?
 - [ ] **Self-overlap trap:** Is prior work cited clearly with zero verbatim reuse and a disjoint contribution unit?
 - [ ] **Deployability trap:** Are runtime latency and model size measured empirically rather than asserted?
+- [ ] **Factor-bundling and overclaiming trap:** Does any headline claim use `"proves"` without causal isolation or attribute gains to one factor when multiple hyperparameters or structural edits changed together?
+- [ ] **Compiled metadata and author-order trap:** Does rendered PDF page 1 match intended author ordering (especially `IEEEtran` column-wise `\IEEEauthorblockN`), affiliation accuracy, biography/acknowledgment hygiene, and single/double-blind rules?
 
 ## 4. Required Output Shape (`outputs/<slug>-review.md`)
 

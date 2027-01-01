@@ -12,7 +12,7 @@ when_to_use: >-
 compatibility: "Windows, macOS, Linux"
 metadata:
   author: dangtrannam
-  version: "1.4.0"
+  version: "1.5.0"
 ---
 
 # Paper Drafting
@@ -26,7 +26,7 @@ Turn verified literature, `outputs/.drafts/<slug>-experiment-log.md`, and extrac
 
 ## Workflow
 
-1. **Lock the venue profile and compile the base template.** Select a target profile from [venue-profiles.md](./references/venue-profiles.md) (e.g., `IEEEtran-conf`, `IEEEtran-journal`, `Springer`, or `ML-conf`). Copy the template directory into `papers/<slug>/` and verify it compiles cleanly before adding prose.
+1. **Lock the venue profile and compile the base template.** Select a target profile from [venue-profiles.md](./references/venue-profiles.md) (e.g., `IEEEtran-conf`, `IEEEtran-journal`, `IEEEAccess`, `Springer`, or `ML-conf`). Copy the template directory into `papers/<slug>/` and verify it compiles cleanly before adding prose.
 2. **Enforce context hygiene.** Draft strictly from pre-verified bridges:
    - `outputs/.drafts/<slug>-experiment-log.md` and `outputs/<slug>-facts.json` (never raw training logs or unverified memory)
    - Verified `.bib` file (convert manual `\bibitem` blocks to `\bibliographystyle{IEEEtran}` + `\bibliography{references}` for IEEE venues)
